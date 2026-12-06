@@ -2,7 +2,7 @@
 
 Parity: the pipeline console for Payload. Watch each site move from dev to test to prod, see where environments differ, and release by hand or automatically. Runs on Windows, Mac and Linux, with providers for Vercel, DigitalOcean, MongoDB Atlas and Postgres, and anyone can add more.
 
-**Status:** early. The workspace and `packages/provider-kit` exist. The kit has 41 Vitest tests on made-up data, and lint, typecheck and build pass locally. No real provider, no core and no screens exist yet, and nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
+**Status:** early. The workspace, `packages/provider-kit` and three providers (`provider-github`, `provider-vercel`, `provider-payload-cli`) exist. All of them are tested on made-up recorded data, and lint, typecheck and build pass locally. No screens exist yet, and nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
 
 ## What it does
 

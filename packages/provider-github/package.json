@@ -1,0 +1,20 @@
+{
+  "name": "@extantape/parity-provider-github",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GitHub provider for Parity: reads branches, the latest commit, open pull requests and Actions CI state.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": { "@extantape/parity-provider-kit": "workspace:*" },
+  "devDependencies": { "vitest": "^3.0.0" }
+}

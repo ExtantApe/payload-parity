@@ -27,7 +27,37 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.7)
 
+  packages/provider-github:
+    dependencies:
+      '@extantape/parity-provider-kit':
+        specifier: workspace:*
+        version: link:../provider-kit
+    devDependencies:
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)
+
   packages/provider-kit:
+    devDependencies:
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)
+
+  packages/provider-payload-cli:
+    dependencies:
+      '@extantape/parity-provider-kit':
+        specifier: workspace:*
+        version: link:../provider-kit
+    devDependencies:
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)
+
+  packages/provider-vercel:
+    dependencies:
+      '@extantape/parity-provider-kit':
+        specifier: workspace:*
+        version: link:../provider-kit
     devDependencies:
       vitest:
         specifier: ^3.0.0

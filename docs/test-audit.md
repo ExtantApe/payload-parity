@@ -2,6 +2,24 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05: provider-github, provider-vercel and provider-payload-cli
+
+Promises checked: design.md "Providers" (reads return a Reading, failures are `unknown` with a reason, writes are plan-first, providers never store secrets, contract tests on recorded fixtures) and the read names core asks for.
+
+- Covered, in each package's own test file:
+  - The kit contract runs against recorded made-up fixtures, including the failing mode and the no-secret-in-output check.
+  - Parsing into the shapes core reads: version and commit, last deploy, health, CI, waiting commits, migration status.
+  - State mapping: ready, building, error, no deployment, no CI run, pending migrations.
+  - Failures: refused, forbidden, missing, limited, server error, unreadable answer, wrong shape, missing secret (no call made), network error with the token scrubbed, runner that throws, non-zero exit, timeout.
+  - Writes: plans make no call, a dry run makes no call, the real call happens only with `dryRun: false`, and the sent request is the one planned.
+  - Payload CLI: no runner means no provider; script names, migration names and script files are checked; an edited plan is refused at apply time and runs nothing; only the exit code is reported, never output.
+- Gaps left:
+  - Nothing has run against a live account or a real Payload project. Real response and table formats are assumed.
+  - The health `ms` check only says the time is not negative.
+  - GitHub does not page through long lists (100 branches, 50 pull requests).
+  - Payload CLI has no real runner, so timeouts and process cleanup are not tested here.
+- Gaps skipped (and why): header spelling beyond the token, and the exact wording of every reason, where a looser check covers the behaviour.
+
 ## 2026-12-05: workspace skeleton and provider-kit
 
 Promises checked: the "Providers" section of design.md (defineProvider, Reading, plan-first writes, secrets as references, contract tests on recorded fixtures).
