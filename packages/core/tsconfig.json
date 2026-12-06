@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "paths": { "@extantape/parity-provider-kit": ["../provider-kit/src/index.ts"] }
+  },
+  "include": ["src", "test", "../../fixtures"]
+}

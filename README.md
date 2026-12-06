@@ -2,11 +2,11 @@
 
 Parity: the pipeline console for Payload. Watch each site move from dev to test to prod, see where environments differ, and release by hand or automatically. Runs on Windows, Mac and Linux, with providers for Vercel, DigitalOcean, MongoDB Atlas and Postgres, and anyone can add more.
 
-**Status:** early. The workspace and `packages/provider-kit` exist. The kit has 41 Vitest tests on made-up data, and lint, typecheck and build pass locally. No real provider, no core and no screens exist yet, and nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
+**Status:** early. The workspace, `packages/provider-kit` and `packages/core` exist. The kit has 41 Vitest tests and core has 47, all on made-up data, and lint, typecheck and build pass locally. No real provider and no screens exist yet, and nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
 
 ## What it does
 
-See [docs/spec.md](docs/spec.md) until more of it is built. What exists today is the provider kit: `defineProvider`, the `Reading` type (a failed read is `unknown` with a reason, never zero), secret references such as `env:NAME`, writes that return a plan before they act, and the contract tests every provider has to pass.
+See [docs/spec.md](docs/spec.md) until more of it is built. What exists today is core (the config, the provider registry and the snapshot of each site) and the provider kit: `defineProvider`, the `Reading` type (a failed read is `unknown` with a reason, never zero), secret references such as `env:NAME`, writes that return a plan before they act, and the contract tests every provider has to pass.
 
 ## Build
 
