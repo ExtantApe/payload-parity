@@ -81,6 +81,20 @@ Anyone can add a service by contributing a provider, much like adding an MCP ser
 - **Notifications:** a notifier provider kind for email, Slack or Discord.
 - **Dry runs:** every action can be run as a dry run that shows exactly what it would do.
 
+## From Captive Origins' 0.2 design (proposal)
+
+Captive Origins drew a paper design for its own console on 2026-12-05 and shared the general parts. None of it is built.
+
+- **Screens:** Overview first, then preset views. Overview has one column per environment in the preset's order, each showing version and short commit, CI state, last deploy, health ("200 in 120 ms"), and how many changes are waiting for the next environment. Below that, the release plan (one collapsible block per cycle) beside a versions table, newest first. A footer says when the data was read, with a Refresh button.
+- **State chips:** OK, Check, Failed and Unknown, each with an icon as well as a colour. A source that can't be read shows Unknown with a one-line reason, never zero or empty.
+- **Accessibility:** every region named, one H1, then H2s. Windows from 900 to 1600 px wide, with three-column groups stacking below 1100 px.
+- **Release switch:** Automatic and Manual call the same commands and share one lock, so neither can start while the other is mid-step. When no AI is available, reports fall back to a plain summary. In the owner's words: "it needs to have a switch in case AI usage runs out, for example. So it needs to be built where it can do it manually and automatically seamlessly without breaking either side".
+- **Read-only by default:** release actions are defined in config and are off until turned on.
+- **Presets:** general ones for Vercel, GitHub, Payload with MongoDB, and Claude usage. A company's own preset can stay private, outside this repo.
+- **Multi-tenant shape:** where one deploy and one database serve every tenant, migrations and releases run once for all tenants, and per-tenant checks are health and content checks against each tenant's domain. A preset lists environments (name, branch, health URL) and tenants (slug, health path), with domains read from local config, never shipped in the preset.
+
+Open questions from that design: how Parity opens an agent session, where each environment's CI state and health URL come from and how often to read them, whether release-cycle stages live in plain files or a task tracker, and who sets the stale-data threshold (5 minutes proposed).
+
 ## Contributing
 
 Pull requests are welcome, providers especially. Captive Origins contributes on `co/` branches pushed to this repo. Each change says what it was tested against.
