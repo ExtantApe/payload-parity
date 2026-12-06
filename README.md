@@ -1,10 +1,12 @@
 # payload-parity
 
-Parity for Payload: an open source pipeline console for Payload CMS. Watch each site move from dev to test to prod, release by hand or automatically, with presets for any setup and MCP support.
+Parity: the pipeline console for Payload. Watch each site move from dev to test to prod, see where environments differ, and release by hand or automatically. Runs on Windows, Mac and Linux, with providers for Vercel, DigitalOcean, MongoDB Atlas and Postgres, and anyone can add more.
 
-**Status:** early. Nothing has been tested yet; this line says what has and hasn't been tested as work lands.
+**Status:** planning. There's no code yet and nothing has been tested. The plan is in [docs/spec.md](docs/spec.md) and the decisions in [docs/decisions.md](docs/decisions.md).
 
 ## What it does
+
+See [docs/spec.md](docs/spec.md) until the first build lands.
 
 ## Install or build
 
@@ -12,4 +14,4 @@ Parity for Payload: an open source pipeline console for Payload CMS. Watch each 
 
 ## License
 
-Not decided yet. Private repos carry no license.
+MIT. Copyright (c) 2026 EXTANT APE. Parity isn't made by or affiliated with Payload.
