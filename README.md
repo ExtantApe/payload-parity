@@ -14,4 +14,4 @@ See [docs/spec.md](docs/spec.md) until the first build lands.
 
 ## License
 
-MIT. Copyright (c) 2026 EXTANT APE. Parity isn't made by or affiliated with Payload.
+MIT. Copyright (c) 2026 EXTANT APE. Parity isn't made by or affiliated with Payload or Figma.
