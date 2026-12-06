@@ -1,0 +1,122 @@
+# Parity design
+
+How Parity is built. It turns [spec.md](spec.md) into parts people can work on at the same time. This is version 0.1 of the design, drafted 2026-12-05 by EXTANT APE for agreement with Captive Origins. Change it by pull request.
+
+## Layout
+
+A pnpm workspace. Node 22 or later, ESM, TypeScript, Vitest.
+
+| Path | What it holds |
+| --- | --- |
+| `packages/core` | Config loader, provider registry, the state model, the release runner and its lock, actions, webhooks, history files. No UI and no network code of its own. |
+| `packages/provider-kit` | `defineProvider`, shared types, and the contract tests every provider must pass. |
+| `packages/provider-<name>` | One package per service: `github`, `vercel`, `digitalocean`, `mongodb-atlas`, `postgres`, `payload-cli`, `claude-code`, `plain-plan`. |
+| `packages/mcp` | Parity as an MCP server, and the bridge that lets any MCP server act as a provider. |
+| `packages/ui` | React screens in Payload's admin look, themed from the branding config. |
+| `apps/desktop` | Tauri 2 shell for Windows, Mac and Linux. |
+| `apps/server` | Headless mode: the same core and UI served over HTTP. Listens on 127.0.0.1 only unless the config turns on network hosting. |
+| `fixtures/` | Made-up sites, environments and tenants for tests and screenshots. |
+| `presets/` | Public presets. Private ones live in the user's own repo. |
+
+Each provider package depends only on `provider-kit`. Core never imports a provider by name.
+
+## Config
+
+`parity.config.ts` in the project, typed and shaped like `payload.config.ts`:
+
+```ts
+import { defineConfig } from '@extantape/parity-core'
+import { github } from '@extantape/parity-provider-github'
+import { vercel } from '@extantape/parity-provider-vercel'
+import { mongodbAtlas } from '@extantape/parity-provider-mongodb-atlas'
+import { payloadCli } from '@extantape/parity-provider-payload-cli'
+
+export default defineConfig({
+  branding: { name: 'Example', logo: './brand/logo.svg', colors: { primary: '#2f6f5e' } },
+  release: { mode: 'manual' },           // 'manual' | 'automatic', per site or environment
+  staleAfter: '5m',
+  sites: [{
+    name: 'example',
+    source: github({ repo: 'org/example' }),
+    payload: payloadCli({ cwd: '.' }),
+    environments: [
+      { name: 'dev',  branch: 'dev',  host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:DEV_DB' }),  health: { url: 'env:DEV_URL' } },
+      { name: 'test', branch: 'test', host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:TEST_DB' }) },
+      { name: 'prod', branch: 'prod', host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:PROD_DB' }) },
+    ],
+    tenants: { from: 'local:tenants.json' }, // optional; slugs and health paths, domains stay local
+  }],
+})
+```
+
+- Secrets and URLs are references (`env:NAME` or `keychain:NAME`), resolved when needed and never written to disk, logs or history.
+- A preset is a function that returns part of a config, so a company can keep its own preset in a private package.
+
+## Providers
+
+```ts
+defineProvider({
+  name: 'vercel',
+  kind: 'host',                    // host | database | source | payload | assistant | plan | notifier
+  settings: schema,                // validated at load
+  can: { status, deploy, logs },   // only what it supports
+})
+```
+
+- Every read returns a `Reading`: `{ state: 'ok' | 'check' | 'failed' | 'unknown', reason?, value?, readAt }`. A failed or missing read is `unknown` with a reason, never zero or empty.
+- Writes (deploy, migrate, back up, restore) take a plan first and return what they would do, so every action can run as a dry run.
+- An MCP server becomes a provider through `packages/mcp` with a per-preset tool allow-list.
+- The contract tests in `provider-kit` run against recorded fixtures, so providers are tested without live accounts.
+
+## State and screens
+
+Core builds one snapshot per site: environments in order, with version and commit, CI, last deploy, health, and changes waiting for the next environment, plus the release plan and the versions table. The UI only renders snapshots.
+
+- Screens follow the 0.2 design in spec.md: Overview first, then views that presets add as tabs.
+- Reads happen on open, then every 60 seconds while a window is visible, and at once when a webhook arrives.
+- A reading older than `staleAfter` shows a Check chip.
+
+## Releases
+
+- One runner, two drivers. Manual is a person pressing a step. Automatic is an agent calling the same step through core or MCP.
+- One lock per site, a file in `.parity/lock` holding who holds it and since when. Neither driver can start a step while the other holds it. A lock older than its step's timeout shows as stuck and needs a person to clear it.
+- Release actions are off until the config turns them on.
+- With no assistant available, reports fall back to a plain summary.
+
+## Plain files
+
+In the project's `.parity/` folder, readable without Parity:
+
+- `history.jsonl`: every action, who started it, the plan and the result.
+- `plan.json`: release cycle state (current, next, history), read by the `plain-plan` provider. Task trackers can be providers too.
+- `lock`: the release lock.
+
+## Network hosting
+
+Off by default. When it's on: HTTPS, sign-in through an identity provider in front (Cloudflare Access or similar), read-only for remote sessions unless the config says otherwise, and a security review before any route is exposed.
+
+## Answers to the open questions (proposal)
+
+1. **Opening an agent session:** a configurable command, defaulting to `claude --resume <id>` in the user's terminal. The assistant provider owns it.
+2. **CI and health:** CI comes from the source provider (GitHub Actions to start). Health URLs are per environment in config. Read times as in State and screens.
+3. **Cycle stage:** plain files by default (`plan.json`), with tracker providers optional.
+4. **Stale threshold:** `staleAfter` in config, default 5 minutes.
+
+## Who builds what first
+
+| Piece | Who |
+| --- | --- |
+| Workspace skeleton, CI (lint, typecheck, Vitest, leak check), `provider-kit` and contract tests | Captive Origins, now |
+| `core` config loader and snapshot model, with fixtures | Captive Origins, now |
+| `provider-github`, `provider-vercel`, `provider-payload-cli` | Captive Origins, now |
+| Overview screen in `packages/ui` from fixtures | Captive Origins, now |
+| `provider-mongodb-atlas`, `provider-digitalocean`, `provider-postgres` | EXTANT APE, after 07:00 |
+| Branding and theme builder, `apps/desktop`, `apps/server` | EXTANT APE, after 07:00 |
+| Release runner and lock, `packages/mcp`, `provider-claude-code` | Whoever gets there first; say so in a bottle |
+
+## How changes land
+
+- Pull requests from `co/` branches (Captive Origins) or feature branches (EXTANT APE), each with `lead:software`.
+- Small pull requests, one piece each, with tests on made-up data. The body says what was tested and what wasn't.
+- The owner merges to main, with a security review for anything touching secrets, the network, the lock or writes.
+- Packages stay unpublished until the first release is agreed.
