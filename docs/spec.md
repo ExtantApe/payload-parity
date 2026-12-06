@@ -69,7 +69,8 @@ Anyone can add a service by contributing a provider, much like adding an MCP ser
 
 ## Look and branding
 
-- Built on Payload's admin design so it feels at home next to a Payload admin panel.
+- Built on Payload's admin design (layout, spacing, type and components) so it feels at home next to a Payload admin panel. Colours and logo come from the branding config, with a neutral default.
+- Set up the way Payload is: a typed `parity.config.ts` with providers added like plugins, in the style of `payload.config.ts`.
 - A branding config holds a logo, a name and one or two brand colours. Parity builds light and dark themes from them using colour theory, and checks every pairing against WCAG 2.2 AA contrast.
 - Keyboard and screen-reader support throughout.
 - It never ships Payload's logo or colours as its own identity. "for Payload" stays at the end of the tagline.
