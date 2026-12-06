@@ -95,6 +95,8 @@ In the project's `.parity/` folder, readable without Parity:
 
 Off by default. When it's on: HTTPS, sign-in through an identity provider in front (Cloudflare Access or similar), read-only for remote sessions unless the config says otherwise, and a security review before any route is exposed.
 
+The default for `apps/server` is that remote sessions are read-only unless the config says otherwise. Actions come from the trusted network only, so a remote session can look but cannot start a release until the config names the network it trusts and turns actions on.
+
 ## Answers to the open questions (proposal)
 
 1. **Opening an agent session:** a configurable command, defaulting to `claude --resume <id>` in the user's terminal. The assistant provider owns it.
