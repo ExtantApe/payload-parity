@@ -79,13 +79,17 @@ function ago(ms: number): string {
   return m < 90 ? `${m} minutes` : `${Math.round(m / 60)} hours`
 }
 
-// A reading older than staleAfter is marked check. Its value stays, so the screen can still show it.
+// Reads are stamped as they are made, so a little after the snapshot clock is normal.
+const FUTURE_SLACK_MS = 60_000
+
+// A reading older than staleAfter, or stamped in the future, is marked check. Its value stays, so the screen can still show it.
 export function markStale<T>(reading: Reading<T>, now: Date, staleAfterMs: number): Reading<T> {
   if (reading.state === 'unknown' || reading.state === 'failed') return reading
   const age = now.getTime() - Date.parse(reading.readAt)
   if (Number.isNaN(age)) return { ...reading, state: 'check', reason: 'the read time is not readable' }
-  if (age <= staleAfterMs) return reading
-  const reason = `last read ${ago(age)} ago`
+  const future = age < -FUTURE_SLACK_MS
+  if (!future && age <= staleAfterMs) return reading
+  const reason = future ? 'the read time is in the future, so check the clocks' : `last read ${ago(age)} ago`
   return { ...reading, state: 'check', reason: reading.state === 'check' && reading.reason ? `${reading.reason}. ${reason}` : reason }
 }
 
@@ -127,8 +131,10 @@ export function buildSnapshot(
       const er = raw?.environments[env.name] ?? {}
       const status = prep(er.status, 'version')
       const derive = <K extends keyof VersionInfo>(key: K): Reading<string> => {
-        if (status.value === undefined) return status.state === 'ok' ? unknown('the version is empty', now) : (status as Reading<never>)
-        return { ...status, value: status.value[key] } as Reading<string>
+        if (status.value === undefined) return status.state === 'ok' ? unknown(`no ${key} was given`, now) : (status as Reading<never>)
+        const value: unknown = status.value?.[key]
+        if (typeof value !== 'string' || value.trim() === '') return unknown(`no ${key} was given`, now)
+        return { ...status, value }
       }
       const last = i === site.environments.length - 1
       return {

@@ -2,6 +2,15 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07: review fixes for the provider kit and core
+
+- Promises added:
+  - No secret value leaves a provider in a reading, a plan or an apply result, whether or not something threw.
+  - `apply` refuses a malformed plan and a plan made for another action, dry run or not.
+  - A status with no version or commit is `unknown`. A reading stamped more than a minute ahead shows as `check`.
+- Covered: `kit.test.ts` (leaky reading, plan and result, refusals that run nothing), `reader.test.ts` (a leaky ok and check reading through to the snapshot, a provider that throws from `capabilities` or `isWrite`), `snapshot.test.ts` (missing version or commit, future stamp), `config.test.ts` (a TypeScript config file, loaded by Node itself, and the two error messages that are kept).
+- Gaps left: a secret that a provider encodes (base64, URL encoding) before returning it is not recognised.
+
 ## 2026-12-05: Overview screen (packages/ui)
 
 Promises checked: design.md "State and screens" (the UI only renders snapshots, Check chip after `staleAfter`) and spec.md "Look and branding" and the 0.2 screens, chips and accessibility lines.

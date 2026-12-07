@@ -11,7 +11,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
 export const looksLikeProvider = (v: unknown): v is LoadedProvider =>
-  isObject(v) && typeof v.name === 'string' && typeof v.kind === 'string' && typeof v.read === 'function' && typeof v.capabilities === 'function'
+  isObject(v) && typeof v.name === 'string' && typeof v.kind === 'string' && typeof v.read === 'function' && typeof v.capabilities === 'function' && typeof v.isWrite === 'function'
 
 function checkMode(value: unknown, where: string, problems: string[]): void {
   if (value === undefined) return

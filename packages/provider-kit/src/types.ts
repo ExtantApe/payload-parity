@@ -82,7 +82,7 @@ export interface Provider<S = unknown> extends ProviderDefinition<S> {
 export interface ApplyResult {
   dryRun: boolean
   plan: Plan
-  /** Present only when the action really ran. */
+  /** Present when the action really ran, or when the plan was refused. A good dry run has none. */
   result?: Reading
 }
 
