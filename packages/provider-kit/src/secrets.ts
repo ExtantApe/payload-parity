@@ -32,9 +32,25 @@ export function createSecretAccess(sources: SecretSources = {}): TrackedSecrets 
   }
 }
 
-// Replaces each secret value found in the text.
+// Replaces each secret value found in the text. Longest first, so a secret that contains another goes whole.
 export function redact(text: string, values: Iterable<string>): string {
   let out = text
-  for (const v of values) if (v !== '') out = out.split(v).join('[secret]')
+  for (const v of [...values].sort((a, b) => b.length - a.length)) if (v !== '') out = out.split(v).join('[secret]')
   return out
+}
+
+function walk(value: unknown, values: Set<string>): unknown {
+  if (typeof value === 'string') return redact(value, values)
+  if (typeof value === 'number') return values.has(String(value)) ? '[secret]' : value
+  if (Array.isArray(value)) return value.map((v) => walk(v, values))
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k, values), walk(v, values)]))
+  return value
+}
+
+// Redacts every string and key in an answer. The answer is first turned into plain JSON data, which is
+// what leaves the program. Something that cannot be turned into JSON throws, so it is never passed on.
+export function redactDeep(value: unknown, values: Set<string>): unknown {
+  const json = JSON.stringify(value)
+  return json === undefined ? undefined : walk(JSON.parse(json), values)
 }

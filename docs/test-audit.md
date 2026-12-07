@@ -2,6 +2,44 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07: review fixes for the provider kit and core
+
+- Promises added:
+  - No secret value leaves a provider in a reading, a plan or an apply result, whether or not something threw.
+  - `apply` refuses a malformed plan and a plan made for another action, dry run or not.
+  - A status with no version or commit is `unknown`. A reading stamped more than a minute ahead shows as `check`.
+- Covered: `kit.test.ts` (leaky reading, plan and result, refusals that run nothing), `reader.test.ts` (a leaky ok and check reading through to the snapshot, a provider that throws from `capabilities` or `isWrite`), `snapshot.test.ts` (missing version or commit, future stamp), `config.test.ts` (a TypeScript config file, loaded by Node itself, and the two error messages that are kept).
+- Gaps left: a secret that a provider encodes (base64, URL encoding) before returning it is not recognised.
+
+## 2026-12-05: Overview screen (packages/ui)
+
+Promises checked: design.md "State and screens" (the UI only renders snapshots, Check chip after `staleAfter`) and spec.md "Look and branding" and the 0.2 screens, chips and accessibility lines.
+
+- Covered, in `packages/ui/test`:
+  - `overview.test.tsx`: environment columns in order with version and short commit; CI, deploy time with a full-time title, and health lines; waiting wording at one, many and zero, with the list button calling `onListWaiting`; Behind only when the snapshot carries it; release plan details (current open, others closed, projected cycles marked a guess); versions newest first with eight rows and Show older; read time and Refresh; unknown shows its reason and no value; Failed and Down; Check for stale readings, including one the snapshot did not mark; chips carry an icon and a fixed width; the multi-tenant fixture (tenants, unknown plan, Nothing waiting); one H1 then H2s and named regions; Tab reaches every button and summary in order with no tabindex; no gradients, balanced wrapping and stacking under 1100 px in the CSS; no sites.
+  - `theme.test.ts`: contrast maths against reference values, every text, chip, border and focus pairing in light and dark for the default and four brand colours, a failing pairing is reported, an unreadable colour falls back.
+- Gaps left:
+  - No real browser pass: Enter and Space on a details summary, visible focus, the light theme and screen reader names are unchecked. One headless screenshot at 1400 and one at 1000 px were looked at, in the dark theme only.
+  - jsdom has no media queries, so stacking is checked in the CSS text and one screenshot.
+  - Core has no Behind count for the last environment yet.
+- Gaps skipped (and why): the date and version helpers beyond what the screen tests reach, and the preview page, which is dev only.
+
+## 2026-12-05: core config, registry and snapshot
+
+Promises checked: design.md "Config" (typed config, references only, presets as functions), "State and screens" (one snapshot per site, Check chip after `staleAfter`) and "Layout" (core imports no provider by name, no network code).
+
+- Covered, in `packages/core/test`:
+  - `config.test.ts`: every validation error with its place, all reported together; refusal of a raw address where a reference belongs, without repeating it; no problem text ever contains a reference; duration parsing; release modes; inline and file tenants (bad slug, bad path, a domain in a path, duplicates, unreadable or malformed file); plain-object and file loading; the registry by site and kind; on-demand secret resolution with nothing cached; core's sources import only the provider kit.
+  - `snapshot.test.ts`: environment order (also when readings arrive shuffled), version table, waiting counts and none after the last environment, unknown with a reason, stale marking at the boundary and with a changed `staleAfter`, release mode precedence, purity, the multi-tenant fixture, and no reference, secret value or health address anywhere in the snapshot even when a provider repeats them in a failure.
+  - `reader.test.ts`: missing provider, missing capability, a write called as a read, a throw, a non-reading answer, tenant health per environment, and one failed read leaving the others intact.
+- Gaps left:
+  - Core has run only against fakes. The read names and result shapes are a proposal until the first real provider uses them.
+  - A real `parity.config.ts` is not loaded in a test, because that needs a Node with TypeScript support.
+  - Values a provider returns are scrubbed of references, but core cannot scrub secret values it never saw. That job stays with the provider kit, which scrubs the values it handed out.
+  - No webhook, lock, history or runner tests, because that code does not exist yet.
+- Gaps skipped (and why): type-only exports and the `ConfigError` constructor, which the message tests cover.
+- CI has not run on this branch yet.
+
 ## 2026-12-05: provider-github, provider-vercel and provider-payload-cli
 
 Promises checked: design.md "Providers" (reads return a Reading, failures are `unknown` with a reason, writes are plan-first, providers never store secrets, contract tests on recorded fixtures) and the read names core asks for.

@@ -1,0 +1,22 @@
+{
+  "name": "@extantape/parity-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Core for Parity: the config, the provider registry and the snapshot model. No UI and no network code.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": { "@extantape/parity-provider-kit": "workspace:*" },
+  "devDependencies": { "vitest": "^3.0.0" }
+}

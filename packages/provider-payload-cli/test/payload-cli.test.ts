@@ -198,7 +198,8 @@ describe('payload-cli provider', () => {
       ]
       for (const edited of edits) {
         const out = await p.apply('migrate', edited as never, { dryRun: false })
-        expect(out.result?.state).toBe('unknown')
+        // The kit refuses a malformed or mismatched plan as failed; the provider refuses an edited command as unknown.
+        expect(['failed', 'unknown']).toContain(out.result?.state)
       }
       const scriptPlan = await p.plan('script', inputs.script)
       const outside = await p.apply('script', { ...scriptPlan, command: 'script not-allowed' } as never, { dryRun: false })

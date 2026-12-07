@@ -1,0 +1,6 @@
+{
+  "tenants": [
+    { "slug": "harbor", "healthPath": "/api/health" },
+    { "slug": "orchard", "healthPath": "/tenants/orchard/health" }
+  ]
+}

@@ -221,3 +221,71 @@ describe('secret references', () => {
     expect(redact('nothing here', [''])).toBe('nothing here')
   })
 })
+
+describe('what leaves a provider', () => {
+  const TOKEN = 'tok-leaky-0987654321'
+  let ran = 0
+  const leaky = defineProvider<null>({
+    name: 'leaky-host',
+    kind: 'host',
+    settings: { parse: () => null },
+    can: {
+      status: async (ctx) => {
+        const t = await ctx.secrets.resolve('env:LEAKY')
+        return ok({ version: t, nested: [{ [t]: `Bearer ${t}` }] })
+      },
+      health: async (ctx) => {
+        const t = await ctx.secrets.resolve('env:LEAKY')
+        return check(`slow at https://example.invalid/?key=${t}`, { url: new URL(`https://example.invalid/${t}`) })
+      },
+      deploy: {
+        async plan(ctx) {
+          const t = await ctx.secrets.resolve('env:LEAKY')
+          return { kind: 'plan', action: 'deploy', summary: `Deploy with ${t}`, steps: [`POST ${t}`], reversible: false }
+        },
+        async apply(ctx) {
+          ran++
+          return ok({ echoed: await ctx.secrets.resolve('env:LEAKY') })
+        },
+      },
+    },
+  }).load({}, { env: { LEAKY: TOKEN } })
+
+  it('redacts the whole reading, not only errors', async () => {
+    for (const capability of ['status', 'health']) {
+      const text = JSON.stringify(await leaky.read(capability))
+      expect(text).toContain('[secret]')
+      expect(text).not.toContain(TOKEN)
+    }
+  })
+
+  it('redacts the whole plan and the whole result', async () => {
+    const plan = await leaky.plan('deploy')
+    expect(JSON.stringify(plan)).not.toContain(TOKEN)
+    expect(plan.summary).toBe('Deploy with [secret]')
+    const done = await leaky.apply('deploy', { ...plan, summary: `edited ${TOKEN}` }, { dryRun: false })
+    expect(done.result?.state).toBe('ok')
+    expect(JSON.stringify(done)).not.toContain(TOKEN)
+  })
+
+  it('refuses a plan for another action or a malformed plan, and runs nothing', async () => {
+    const plan = await leaky.plan('deploy')
+    const before = ran
+    for (const bad of [{ ...plan, action: 'rollback' }, { ...plan, steps: [] }, { kind: 'plan' }] as never[]) {
+      for (const options of [undefined, { dryRun: false }]) {
+        expect((await leaky.apply('deploy', bad, options)).result?.state).toBe('failed')
+      }
+    }
+    expect(ran).toBe(before)
+  })
+
+  it('will not hand out a plan made for another action', async () => {
+    const p = defineProvider<null>({
+      name: 'mixed-host',
+      kind: 'host',
+      settings: { parse: () => null },
+      can: { deploy: { plan: async () => ({ kind: 'plan', action: 'rollback', summary: 's', steps: ['x'], reversible: true }), apply: async () => ok(1) } },
+    }).load({})
+    await expect(p.plan('deploy')).rejects.toThrow('different action')
+  })
+})
