@@ -2,6 +2,19 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05: Overview screen (packages/ui)
+
+Promises checked: design.md "State and screens" (the UI only renders snapshots, Check chip after `staleAfter`) and spec.md "Look and branding" and the 0.2 screens, chips and accessibility lines.
+
+- Covered, in `packages/ui/test`:
+  - `overview.test.tsx`: environment columns in order with version and short commit; CI, deploy time with a full-time title, and health lines; waiting wording at one, many and zero, with the list button calling `onListWaiting`; Behind only when the snapshot carries it; release plan details (current open, others closed, projected cycles marked a guess); versions newest first with eight rows and Show older; read time and Refresh; unknown shows its reason and no value; Failed and Down; Check for stale readings, including one the snapshot did not mark; chips carry an icon and a fixed width; the multi-tenant fixture (tenants, unknown plan, Nothing waiting); one H1 then H2s and named regions; Tab reaches every button and summary in order with no tabindex; no gradients, balanced wrapping and stacking under 1100 px in the CSS; no sites.
+  - `theme.test.ts`: contrast maths against reference values, every text, chip, border and focus pairing in light and dark for the default and four brand colours, a failing pairing is reported, an unreadable colour falls back.
+- Gaps left:
+  - No real browser pass: Enter and Space on a details summary, visible focus, the light theme and screen reader names are unchecked. One headless screenshot at 1400 and one at 1000 px were looked at, in the dark theme only.
+  - jsdom has no media queries, so stacking is checked in the CSS text and one screenshot.
+  - Core has no Behind count for the last environment yet.
+- Gaps skipped (and why): the date and version helpers beyond what the screen tests reach, and the preview page, which is dev only.
+
 ## 2026-12-05: core config, registry and snapshot
 
 Promises checked: design.md "Config" (typed config, references only, presets as functions), "State and screens" (one snapshot per site, Check chip after `staleAfter`) and "Layout" (core imports no provider by name, no network code).
