@@ -1,0 +1,66 @@
+{
+  "now": "2026-01-15T12:00:00.000Z",
+  "sites": {
+    "meadow-notes": {
+      "repo": "example-org/meadow-notes",
+      "environments": {
+        "dev": {
+          "status": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "version": "1.5.0-dev.3", "commit": "c0ffee1" } },
+          "lastDeploy": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "at": "2026-01-15T11:40:00.000Z", "state": "ready", "id": "dpl-dev-41" } },
+          "ci": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "state": "passing" } },
+          "waiting": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "count": 3 } },
+          "health": { "/": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 84 } } }
+        },
+        "test": {
+          "status": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "version": "1.4.2", "commit": "b17e5a2" } },
+          "lastDeploy": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "at": "2026-01-14T16:05:00.000Z", "state": "ready", "id": "dpl-test-17" } },
+          "ci": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "state": "passing" } },
+          "waiting": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "count": 1 } },
+          "health": { "/": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 120 } } }
+        },
+        "prod": {
+          "status": { "readAt": "2026-01-15T11:48:00.000Z", "value": { "version": "1.4.1", "commit": "a9d3f00" } },
+          "lastDeploy": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "at": "2026-01-10T09:30:00.000Z", "state": "ready", "id": "dpl-prod-9" } },
+          "ci": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "state": "passing" } },
+          "health": { "/": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 97 } } }
+        }
+      },
+      "plan": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "current": "1.4.2", "next": "1.5.0", "history": ["1.4.1", "1.4.0"] } }
+    },
+    "harbor-and-pine": {
+      "repo": "example-org/harbor-and-pine",
+      "environments": {
+        "dev": {
+          "status": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "version": "2.2.0-dev.1", "commit": "d00d1e5" } },
+          "lastDeploy": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "at": "2026-01-15T10:00:00.000Z", "state": "ready", "id": "dpl-dev-88" } },
+          "ci": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "state": "running" } },
+          "waiting": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "count": 0 } },
+          "health": {
+            "/": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 70 } },
+            "/api/health": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 66 } },
+            "/tenants/orchard/health": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 71 } }
+          }
+        },
+        "prod": {
+          "status": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "version": "2.1.0", "commit": "0ddba11" } },
+          "lastDeploy": { "readAt": "2026-01-15T11:59:30.000Z", "value": { "at": "2026-01-08T08:00:00.000Z", "state": "ready", "id": "dpl-prod-31" } },
+          "ci": { "readAt": "2026-01-15T11:59:00.000Z", "value": { "state": "passing" } },
+          "health": {
+            "/": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 90 } },
+            "/api/health": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": true, "statusCode": 200, "ms": 88 } },
+            "/tenants/orchard/health": { "readAt": "2026-01-15T11:59:45.000Z", "value": { "up": false, "statusCode": 503, "ms": 3000 } }
+          }
+        }
+      }
+    }
+  },
+  "secrets": {
+    "MEADOW_DEV_URL": "http://127.0.0.1:4101",
+    "MEADOW_TEST_URL": "http://127.0.0.1:4102",
+    "MEADOW_PROD_URL": "http://127.0.0.1:4103",
+    "MEADOW_DEV_DB": "mongodb://dev-user:made-up-pass-7781@127.0.0.1:27017/meadow-dev",
+    "HARBOR_DEV_URL": "http://harbor-dev.localhost:4201",
+    "HARBOR_PROD_URL": "http://harbor-prod.localhost:4202",
+    "FIXTURE_TOKEN": "tok-made-up-5550123456"
+  }
+}

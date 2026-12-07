@@ -2,6 +2,22 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-05: core config, registry and snapshot
+
+Promises checked: design.md "Config" (typed config, references only, presets as functions), "State and screens" (one snapshot per site, Check chip after `staleAfter`) and "Layout" (core imports no provider by name, no network code).
+
+- Covered, in `packages/core/test`:
+  - `config.test.ts`: every validation error with its place, all reported together; refusal of a raw address where a reference belongs, without repeating it; no problem text ever contains a reference; duration parsing; release modes; inline and file tenants (bad slug, bad path, a domain in a path, duplicates, unreadable or malformed file); plain-object and file loading; the registry by site and kind; on-demand secret resolution with nothing cached; core's sources import only the provider kit.
+  - `snapshot.test.ts`: environment order (also when readings arrive shuffled), version table, waiting counts and none after the last environment, unknown with a reason, stale marking at the boundary and with a changed `staleAfter`, release mode precedence, purity, the multi-tenant fixture, and no reference, secret value or health address anywhere in the snapshot even when a provider repeats them in a failure.
+  - `reader.test.ts`: missing provider, missing capability, a write called as a read, a throw, a non-reading answer, tenant health per environment, and one failed read leaving the others intact.
+- Gaps left:
+  - Core has run only against fakes. The read names and result shapes are a proposal until the first real provider uses them.
+  - A real `parity.config.ts` is not loaded in a test, because that needs a Node with TypeScript support.
+  - Values a provider returns are scrubbed of references, but core cannot scrub secret values it never saw. That job stays with the provider kit, which scrubs the values it handed out.
+  - No webhook, lock, history or runner tests, because that code does not exist yet.
+- Gaps skipped (and why): type-only exports and the `ConfigError` constructor, which the message tests cover.
+- CI has not run on this branch yet.
+
 ## 2026-12-05: workspace skeleton and provider-kit
 
 Promises checked: the "Providers" section of design.md (defineProvider, Reading, plan-first writes, secrets as references, contract tests on recorded fixtures).
