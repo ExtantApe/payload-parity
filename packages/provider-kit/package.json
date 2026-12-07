@@ -1,0 +1,23 @@
+{
+  "name": "@extantape/parity-provider-kit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Provider kit for Parity: defineProvider, the shared types and the contract tests every provider must pass.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./contract": { "types": "./dist/contract.d.ts", "default": "./dist/contract.js" }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": { "vitest": ">=3" },
+  "devDependencies": { "vitest": "^3.0.0" }
+}
