@@ -74,7 +74,7 @@ Core builds one snapshot per site: environments in order, with version and commi
 
 - Screens follow the 0.2 design in spec.md: Overview first, then views that presets add as tabs.
 - Reads happen on open, then every 60 seconds while a window is visible, and at once when a webhook arrives.
-- A reading older than `staleAfter` shows a Check chip.
+- A reading older than `staleAfter`, or stamped more than a minute ahead of the clock, shows a Check chip.
 
 ## Releases
 
