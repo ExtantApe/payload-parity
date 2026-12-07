@@ -1,6 +1,9 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConfigError, createRegistry, defineConfig, loadConfig, loadTenants, parseDuration, resolveSecret, validateConfig } from '../src/index.js'
 import { fakeProviderSet, fixtureConfig, fixtureDir, fixtureSecrets, multiTenantSite, singleTenantSite } from '../../../fixtures/index.js'
@@ -176,6 +179,36 @@ describe('registry and secrets', () => {
       const src = await readFile(new URL(f, dir), 'utf8')
       const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1] as string).filter((s) => !s.startsWith('.') && !s.startsWith('node:'))
       expect(imports.filter((s) => s !== '@extantape/parity-provider-kit'), f).toEqual([])
+    }
+  })
+})
+
+describe('a TypeScript config file', () => {
+  const file = fileURLToPath(new URL('./fixtures/parity.config.ts', import.meta.url))
+
+  it('loads and validates', async () => {
+    expect((await loadConfig(file)).sites[0]!.name).toBe('meadow-notes')
+  })
+
+  it('is loadable by Node itself, which strips the types', async () => {
+    const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(m.default.sites[0].name)`
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script])
+    expect(stdout).toBe('meadow-notes')
+  })
+
+  it('keeps the message from a config or settings error thrown while loading, and no other', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'parity-load-'))
+    try {
+      for (const [i, name] of ['ConfigError', 'ProviderSettingsError'].entries()) {
+        const path = join(dir, `throws-${i}.mjs`)
+        await writeFile(path, `throw Object.assign(new Error('token must be a reference'), { name: '${name}' })`)
+        await expect(loadConfig(path)).rejects.toThrow('token must be a reference')
+      }
+      const other = join(dir, 'other.mjs')
+      await writeFile(other, `throw new Error('private detail')`)
+      await expect(loadConfig(other)).rejects.not.toThrow('private detail')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

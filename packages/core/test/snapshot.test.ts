@@ -176,3 +176,26 @@ describe('secret references stay out of the snapshot', () => {
     expect(text).not.toMatch(/127\.0\.0\.1|localhost|:42\d\d|:41\d\d/)
   })
 })
+
+describe('readings that cannot be trusted as they are', () => {
+  const dev = (status: unknown) => {
+    const config = validateConfig({ sites: [singleTenantSite()] })
+    const name = config.sites[0]!.name
+    return buildSnapshot(config, { [name]: { environments: { dev: { status } } } } as never, fixtureNow).sites[0]!.environments[0]!
+  }
+
+  it('says unknown when an ok status has no version or no commit', () => {
+    const noCommit = dev(ok({ version: '1.0.0' }, fixtureNow))
+    expect(noCommit.version.value).toBe('1.0.0')
+    expect(noCommit.commit).toMatchObject({ state: 'unknown', reason: 'no commit was given' })
+    expect(noCommit.commit.value).toBeUndefined()
+    expect(dev(ok({ version: '', commit: 'abc1234' }, fixtureNow)).version.state).toBe('unknown')
+    expect(dev(ok(null, fixtureNow)).version.state).toBe('unknown')
+  })
+
+  it('marks a reading stamped in the future as check, allowing a little drift', () => {
+    const later = (ms: number) => markStale(ok(1, new Date(fixtureNow.getTime() + ms)), fixtureNow, 300_000)
+    expect(later(30_000).state).toBe('ok')
+    expect(later(3_600_000)).toMatchObject({ state: 'check', reason: 'the read time is in the future, so check the clocks' })
+  })
+})

@@ -1,6 +1,6 @@
-import { ok, type LoadedProvider } from '@extantape/parity-provider-kit'
+import { check, defineProvider, ok, type LoadedProvider } from '@extantape/parity-provider-kit'
 import { describe, expect, it } from 'vitest'
-import { readCapability, readSite } from '../src/index.js'
+import { buildSnapshot, readCapability, readSite, validateConfig } from '../src/index.js'
 import { fixtureNow, multiTenantSite, singleTenantSite } from '../../../fixtures/index.js'
 
 const refs = new Set(['env:FIXTURE_TOKEN'])
@@ -80,5 +80,38 @@ describe('readSite', () => {
     site.plan = { ...site.plan!, capabilities: () => ['other'] }
     const r = await readSite(site, [], fixtureNow)
     expect(r.plan).toMatchObject({ state: 'unknown', reason: 'fake-plan does not offer releasePlan' })
+  })
+})
+
+describe('a provider that leaks', () => {
+  it('cannot get a secret value into a snapshot through an ok or check reading', async () => {
+    const TOKEN = 'tok-leaky-0987654321'
+    const leaky = defineProvider<null>({
+      name: 'leaky-host',
+      kind: 'host',
+      settings: { parse: () => null },
+      can: {
+        status: async (ctx) => ok({ version: await ctx.secrets.resolve('env:LEAKY'), commit: 'abc1234' }, fixtureNow),
+        lastDeploy: async (ctx) => check(`token ${await ctx.secrets.resolve('env:LEAKY')} is old`, { at: 'x', state: 'ready' }, fixtureNow),
+      },
+    }).load({}, { env: { LEAKY: TOKEN } })
+    const site = singleTenantSite()
+    for (const env of site.environments) env.host = leaky
+    const config = validateConfig({ sites: [site] })
+    const snapshot = buildSnapshot(config, { [site.name]: await readSite(config.sites[0]!, [], fixtureNow) }, fixtureNow)
+    expect(snapshot.sites[0]!.environments[0]!.version.value).toBe('[secret]')
+    expect(JSON.stringify(snapshot)).not.toContain(TOKEN)
+  })
+})
+
+describe('a provider object that misbehaves', () => {
+  it('turns a throw from capabilities or isWrite into unknown', async () => {
+    const boom = () => {
+      throw new Error('boom')
+    }
+    for (const p of [{ capabilities: boom, isWrite: () => false }, { capabilities: () => ['status'], isWrite: boom }]) {
+      const provider = { name: 'x', kind: 'host', read: async () => ok(1), ...p } as unknown as LoadedProvider
+      expect(await readCapability(provider, 'status', {}, fixtureNow, refs)).toMatchObject({ state: 'unknown' })
+    }
   })
 })

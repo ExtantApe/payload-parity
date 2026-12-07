@@ -13,10 +13,10 @@ export async function readCapability<T>(
   refs: Set<string>,
 ): Promise<Reading<T>> {
   if (!provider) return unknown(`no provider is configured for ${capability}`, now)
-  if (!provider.capabilities().includes(capability)) return unknown(`${provider.name} does not offer ${capability}`, now)
-  if (provider.isWrite(capability)) return unknown(`${capability} on ${provider.name} is an action, not a read`, now)
   let reading: Reading
   try {
+    if (!provider.capabilities().includes(capability)) return unknown(`${provider.name} does not offer ${capability}`, now)
+    if (provider.isWrite(capability)) return unknown(`${capability} on ${provider.name} is an action, not a read`, now)
     reading = await provider.read(capability, input)
   } catch (e) {
     return unknown(scrub(`${provider.name} could not read ${capability}: ${(e as Error).message}`, refs), now)

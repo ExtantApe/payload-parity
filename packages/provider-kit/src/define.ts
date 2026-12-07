@@ -1,6 +1,6 @@
 import { ProviderCallError, ProviderDefinitionError, ProviderSettingsError } from './errors.js'
 import { failed, isPlan, isReading, unknown } from './reading.js'
-import { createSecretAccess, redact, type TrackedSecrets } from './secrets.js'
+import { createSecretAccess, redact, redactDeep, type TrackedSecrets } from './secrets.js'
 import {
   PROVIDER_KINDS,
   type ApplyResult,
@@ -83,7 +83,7 @@ function load<S>(provider: Provider<S>, rawSettings: unknown, sources?: SecretSo
       try {
         const c = get(capability)
         if (!isReadCapability<S>(c)) return unknown(`"${capability}" is a write; ask for its plan first`)
-        const result: unknown = await c(ctx, input)
+        const result = redactDeep(await c(ctx, input), secrets.seen)
         if (!isReading(result)) return unknown(`${provider.name} gave an answer for "${capability}" that is not a valid reading`)
         return result
       } catch (e) {
@@ -97,28 +97,33 @@ function load<S>(provider: Provider<S>, rawSettings: unknown, sources?: SecretSo
       try {
         const c = get(capability)
         if (!isWriteCapability<S>(c)) throw new Error('it only reads, so there is nothing to plan')
-        plan = await c.plan(ctx, input)
+        plan = redactDeep(await c.plan(ctx, input), secrets.seen)
       } catch (e) {
         throw new ProviderCallError(provider.name, capability, redact(describeError(e), secrets.seen))
       }
       if (!isPlan(plan)) throw new ProviderCallError(provider.name, capability, 'the plan it gave is not valid')
+      if (plan.action !== capability) throw new ProviderCallError(provider.name, capability, 'the plan it gave is for a different action')
       return plan
     },
 
     async apply(capability, plan, options): Promise<ApplyResult> {
-      if (options?.dryRun !== false) return { dryRun: true, plan }
+      const dryRun = options?.dryRun !== false
+      // A plan that is malformed or made for something else is refused, dry run or not.
+      if (!isPlan(plan)) return { dryRun, plan, result: failed('the plan is not valid, so nothing ran') }
+      if (plan.action !== capability) return { dryRun, plan, result: failed(`the plan is not for "${capability}", so nothing ran`) }
+      if (dryRun) return { dryRun: true, plan }
       const { ctx, secrets } = createCallContext(settings, sources)
       try {
         const c = get(capability)
         if (!isWriteCapability<S>(c)) return { dryRun: false, plan, result: failed(`"${capability}" is not a write`) }
-        const result: unknown = await c.apply(ctx, plan)
+        const result = redactDeep(await c.apply(ctx, plan), secrets.seen)
         return {
           dryRun: false,
-          plan,
+          plan: redactDeep(plan, secrets.seen) as Plan,
           result: isReading(result) ? result : unknown('the provider gave an answer that is not a valid reading'),
         }
       } catch (e) {
-        return { dryRun: false, plan, result: failed(redact(describeError(e), secrets.seen)) }
+        return { dryRun: false, plan: redactDeep(plan, secrets.seen) as Plan, result: failed(redact(describeError(e), secrets.seen)) }
       }
     },
   }
