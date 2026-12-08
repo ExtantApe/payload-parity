@@ -218,6 +218,37 @@ describe('vercel provider', () => {
         expect(r.state, address).toBe('ok')
       }
     })
+    it('refuses wrapped, multicast and special-use addresses, and still reads public neighbors', async () => {
+      const refused = [
+        'http://[2002:7f00:1::]', 'http://[2002:c0a8:101::1]', 'http://[2002::1]',
+        'http://[::ffff:0:7f00:1]', 'http://[::ffff:0:a00:5]',
+        'http://[64:ff9b:1::1]', 'http://[64:ff9b:1:ffff::1]',
+        'http://[2001:0::1]', 'http://[2001::4136:e378:8000:63bf]',
+        'http://224.0.0.1', 'http://239.255.255.250', 'http://[ff02::1]', 'http://[ff0e::1]',
+        'http://255.255.255.255', 'http://240.0.0.1', 'http://250.1.2.3',
+        'http://198.18.0.1', 'http://198.19.255.254', 'http://192.0.0.1', 'http://192.0.0.170',
+      ]
+      for (const address of refused) {
+        const rec = recordedFetch(standardRoutes())
+        const r = await createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } }).read('health', healthInput)
+        expect(r.state, address).toBe('unknown')
+        expect(rec.calls, address).toEqual([])
+      }
+      // A host name that resolves to one of them is refused too.
+      for (const resolved of ['2002:7f00:1::', '::ffff:0:7f00:1', '64:ff9b:1::5', '2001::1', '224.0.0.5', 'ff02::5', '255.255.255.255', '240.1.1.1', '198.18.5.5', '192.0.0.9']) {
+        const rec = recordedFetch(standardRoutes())
+        const lookup = async () => [{ address: resolved }]
+        const r = await createVercelProvider({ lookup, fetch: rec.fetch }).load(settings, sources).read('health', healthInput)
+        expect(r.state, resolved).toBe('unknown')
+        expect(rec.calls, resolved).toEqual([])
+      }
+      // Public neighbors still pass.
+      for (const address of ['http://198.20.0.1', 'http://192.0.1.1', 'http://223.255.255.254', 'http://[2001:4860:4860::8888]', 'http://[2003::1]', 'http://[2606:4700::1111]']) {
+        const rec = recordedFetch({ [`GET ${address}/`]: { body: 'ok' } })
+        const r = await createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } }).read('health', healthInput)
+        expect(r.state, address).toBe('ok')
+      }
+    })
     it('looks a host name up first, and refuses one that resolves to this machine, its local link or a private network', async () => {
       const answers: Record<string, string[]> = {
         loopback: ['127.0.0.1'],
