@@ -56,7 +56,7 @@ Anyone can add a service by contributing a provider, much like adding an MCP ser
 
 ## Releases
 
-- An Automatic or Manual switch per site and per environment (D5593).
+- An Automatic or Manual switch per site and per environment.
 - Manual shows the release plan first: commits, migrations, environment variable changes, and which tenants they touch. Nothing runs without a yes.
 - **(proposal)** Before any migration on test or prod, Parity takes a backup through the database provider, and the release screen offers a restore if the migration fails.
 

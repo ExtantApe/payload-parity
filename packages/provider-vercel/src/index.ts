@@ -261,8 +261,10 @@ function deployPlan(settings: VercelSettings, pin: Pin): DeployPlan {
   }
 }
 
-// Addresses that point back at this machine, at its local link or into a private network, in both
-// families. IPv4-mapped IPv6 addresses are matched by the IPv4 rules.
+// Addresses that point back at this machine, at its local link, into a private network, at a
+// multicast group or at a range set aside for special use, in both families. IPv4-mapped IPv6
+// addresses are matched by the IPv4 rules. The IPv6 ranges that wrap an IPv4 address (6to4, the
+// translated and NAT64 forms, Teredo) are refused whole, so the address inside is never decoded.
 const LOCAL = new BlockList()
 LOCAL.addSubnet('0.0.0.0', 8, 'ipv4')
 LOCAL.addSubnet('10.0.0.0', 8, 'ipv4')
@@ -270,11 +272,23 @@ LOCAL.addSubnet('100.64.0.0', 10, 'ipv4')
 LOCAL.addSubnet('127.0.0.0', 8, 'ipv4')
 LOCAL.addSubnet('169.254.0.0', 16, 'ipv4')
 LOCAL.addSubnet('172.16.0.0', 12, 'ipv4')
+LOCAL.addSubnet('192.0.0.0', 24, 'ipv4')
 LOCAL.addSubnet('192.168.0.0', 16, 'ipv4')
+LOCAL.addSubnet('198.18.0.0', 15, 'ipv4')
+LOCAL.addSubnet('224.0.0.0', 4, 'ipv4')
+// 240.0.0.0/4 also holds the broadcast address, 255.255.255.255.
+LOCAL.addSubnet('240.0.0.0', 4, 'ipv4')
 LOCAL.addSubnet('::', 96, 'ipv6')
+LOCAL.addSubnet('::ffff:0:0:0', 96, 'ipv6')
 LOCAL.addSubnet('64:ff9b::', 96, 'ipv6')
+LOCAL.addSubnet('64:ff9b:1::', 48, 'ipv6')
+LOCAL.addSubnet('2001::', 32, 'ipv6')
+LOCAL.addSubnet('2002::', 16, 'ipv6')
 LOCAL.addSubnet('fc00::', 7, 'ipv6')
 LOCAL.addSubnet('fe80::', 10, 'ipv6')
+// fec0::/10 is the old site-local range. It is deprecated, but some networks still route it.
+LOCAL.addSubnet('fec0::', 10, 'ipv6')
+LOCAL.addSubnet('ff00::', 8, 'ipv6')
 
 const NOT_CHECKED = 'the health address points at this machine, its local link or a private network, which is not checked'
 
