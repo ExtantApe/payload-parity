@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@extantape/parity-provider-kit": ["../provider-kit/src/index.ts"],
+      "@extantape/parity-provider-kit/contract": ["../provider-kit/src/contract.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

@@ -1,5 +1,5 @@
 import { isReading, unknown, type LoadedProvider, type Reading } from '@extantape/parity-provider-kit'
-import { referencesOfSite, CAPABILITIES, type EnvironmentReadings, type ReleasePlanInfo, type SiteReadings, type WaitingInfo } from './snapshot.js'
+import { referencesOfSite, CAPABILITIES, type EnvironmentReadings, type MigrationsInfo, type ReleasePlanInfo, type SiteReadings, type WaitingInfo } from './snapshot.js'
 import { scrub } from './secrets.js'
 import type { SiteConfig, TenantEntry } from './types.js'
 
@@ -35,8 +35,8 @@ export async function readSite(site: SiteConfig, tenants: TenantEntry[], now: Da
       const next = site.environments[i + 1]
       const healthInput = (path?: string) => ({ url: env.health?.url, ...(path ?? env.health?.path ? { path: path ?? env.health?.path } : {}) })
       const [status, lastDeploy, ci, health, waiting, tenantReadings] = await Promise.all([
-        read(env.host, CAPABILITIES.host.status),
-        read(env.host, CAPABILITIES.host.lastDeploy),
+        read(env.host, CAPABILITIES.host.status, { branch: env.branch }),
+        read(env.host, CAPABILITIES.host.lastDeploy, { branch: env.branch }),
         read(site.source, CAPABILITIES.source.ci, { branch: env.branch }),
         env.health ? read(env.host, CAPABILITIES.host.health, healthInput()) : Promise.resolve(unknown('no health address is configured', now)),
         next ? read(site.source, CAPABILITIES.source.compare, { base: next.branch, head: env.branch }) : Promise.resolve(undefined),
@@ -53,5 +53,11 @@ export async function readSite(site: SiteConfig, tenants: TenantEntry[], now: Da
     }),
   )
   const plan = site.plan ? await read(site.plan, CAPABILITIES.plan.releasePlan) : undefined
-  return { environments: Object.fromEntries(entries), ...(plan ? { plan: plan as Reading<ReleasePlanInfo> } : {}) }
+  // Only when the site asks for it: the read starts Payload against the site's database.
+  const migrations = site.payload && site.readMigrations === true ? await read(site.payload, CAPABILITIES.payload.migrateStatus) : undefined
+  return {
+    environments: Object.fromEntries(entries),
+    ...(plan ? { plan: plan as Reading<ReleasePlanInfo> } : {}),
+    ...(migrations ? { migrations: migrations as Reading<MigrationsInfo> } : {}),
+  }
 }

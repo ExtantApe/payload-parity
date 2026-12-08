@@ -2,6 +2,31 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07: second review of the providers
+
+- Promises added:
+  - A refresh never starts Payload unless the site sets `readMigrations: true`, and the status command never gets a forced `NODE_ENV`.
+  - A health request goes to no loopback, link-local or private address, whether written as an address or reached through a host name.
+  - A refusal before anything starts reads `failed` in the Payload CLI provider, as in the kit and Vercel.
+  - A listed run file that links to an unlisted file does not run. With yarn and bun, a name with no package script does not run.
+  - A branch name has no part that is empty, starts with a dot, or ends with a dot or `.lock`.
+- Covered: `reader.test.ts` (off by default, off when false, on when true, config refusals), `payload-cli.test.ts` (45: the environment of the status command, refusals as `failed`, the link case, every yarn and bun form, a program, a file and a non-text script standing in for a missing script, a missing or unreadable `package.json`), `vercel.test.ts` (47: private ranges and their public neighbors, eleven lookup answers, a failed and an empty lookup, no lookup for a literal address, a deployment with no target under preview and production), `github.test.ts` (40: branch parts).
+- Gaps left:
+  - Whether `migrate:status` leaves a real Postgres or MongoDB database unchanged is unproven, which is the reason the read is opt-in.
+  - The system's own name lookup is not exercised: tests pass a made-up one so none asks a real name server.
+  - A name that resolves to a public address for the check and a local one for the request is not caught, because the request looks the name up again. Closing it needs a `fetch` that connects to the checked address, which the injected `fetch` does not offer.
+  - yarn and bun were not run, so their fallback to a program or file is taken from their documentation. For pnpm and npm the script is not looked for in `package.json`, since by their documentation both stop with an error when it is missing.
+  - No real command runner, live GitHub or live Vercel, as before.
+
+## 2026-12-07: GitHub, Vercel and Payload CLI providers
+
+- Promises added:
+  - Only what the approved plan says runs: an edited plan, an unlisted file, a file that links out of the project or into `node_modules`, and a changed or unfinished deployment are all refused.
+  - A token goes only to the configured GitHub host, and a health request follows no redirect.
+  - A write that may have partly happened reads `unknown`. CI is judged on the branch's latest commit.
+- Covered: `payload-cli.test.ts`, `vercel.test.ts`, `github.test.ts` and `reader.test.ts` (branch passed to the host, migrations in the snapshot).
+- Gaps left: no real command runner, so the no-shell, environment and process tree rules are written down and untested. Nothing ran against live GitHub or Vercel. yarn and bun were not run. A health host name that resolves to a local address is not caught. The UI does not show migrations.
+
 ## 2026-12-07: review fixes for the provider kit and core
 
 - Promises added:
@@ -39,6 +64,24 @@ Promises checked: design.md "Config" (typed config, references only, presets as 
   - No webhook, lock, history or runner tests, because that code does not exist yet.
 - Gaps skipped (and why): type-only exports and the `ConfigError` constructor, which the message tests cover.
 - CI has not run on this branch yet.
+
+## 2026-12-05: provider-github, provider-vercel and provider-payload-cli
+
+Promises checked: design.md "Providers" (reads return a Reading, failures are `unknown` with a reason, writes are plan-first, providers never store secrets, contract tests on recorded fixtures) and the read names core asks for.
+
+- Covered, in each package's own test file:
+  - The kit contract runs against recorded made-up fixtures, including the failing mode and the no-secret-in-output check.
+  - Parsing into the shapes core reads: version and commit, last deploy, health, CI, waiting commits, migration status.
+  - State mapping: ready, building, error, no deployment, no CI run, pending migrations.
+  - Failures: refused, forbidden, missing, limited, server error, unreadable answer, wrong shape, missing secret (no call made), network error with the token scrubbed, runner that throws, non-zero exit, timeout.
+  - Writes: plans make no call, a dry run makes no call, the real call happens only with `dryRun: false`, and the sent request is the one planned.
+  - Payload CLI: no runner means no provider; script names, migration names and script files are checked; an edited plan is refused at apply time and runs nothing; only the exit code is reported, never output.
+- Gaps left:
+  - Nothing has run against a live account or a real Payload project. Real response and table formats are assumed.
+  - The health `ms` check only says the time is not negative.
+  - GitHub does not page through long lists (100 branches, 50 pull requests).
+  - Payload CLI has no real runner, so timeouts and process cleanup are not tested here.
+- Gaps skipped (and why): header spelling beyond the token, and the exact wording of every reason, where a looser check covers the behaviour.
 
 ## 2026-12-05: workspace skeleton and provider-kit
 

@@ -2,11 +2,16 @@
 
 Parity: the pipeline console for Payload. Watch each site move from dev to test to prod, see where environments differ, and release by hand or automatically. Runs on Windows, Mac and Linux, with providers for Vercel, DigitalOcean, MongoDB Atlas and Postgres, and anyone can add more.
 
-**Status:** early. The workspace, `packages/provider-kit` and `packages/core` exist. The kit has 41 Vitest tests and core has 47, all on made-up data, and lint, typecheck and build pass locally. No real provider and no screens exist yet, and nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
+**Status:** early. The workspace, `packages/provider-kit`, `packages/core`, `packages/ui` and three providers (`provider-github`, `provider-vercel`, `provider-payload-cli`) exist. All of them are tested on made-up data, and lint, typecheck and build pass locally. Nothing has run against a live account. The plan is in [docs/spec.md](docs/spec.md), the layout in [docs/design.md](docs/design.md) and the decisions in [docs/decisions.md](docs/decisions.md).
 
 ## What it does
 
 See [docs/spec.md](docs/spec.md) until more of it is built. What exists today is core (the config, the provider registry and the snapshot of each site) and the provider kit: `defineProvider`, the `Reading` type (a failed read is `unknown` with a reason, never zero), secret references such as `env:NAME`, writes that return a plan before they act, and the contract tests every provider has to pass.
+
+Two limits to know about:
+
+- **Migrations are read only when asked.** A site with a Payload provider shows its migrations only when it sets `readMigrations: true`. Reading them runs `payload migrate:status`, which starts Payload against that site's database on every refresh, and a database adapter may create indexes or change the schema as it connects. The provider sets `PAYLOAD_DROP_DATABASE=false` for that command and leaves `NODE_ENV` to the provider's `env` setting. Turn it on only for a database where that is acceptable.
+- **Health checks stay off private addresses.** The Vercel provider's `health` refuses this machine, link-local addresses and private networks, and looks a host name up first to check what it resolves to. The request looks the name up a second time by itself, so a name server that changes its answer in between is not caught.
 
 ## Build
 

@@ -8,9 +8,12 @@ export const CAPABILITIES = {
   host: { status: 'status', lastDeploy: 'lastDeploy', health: 'health' },
   source: { ci: 'ci', compare: 'compare' },
   plan: { releasePlan: 'releasePlan' },
+  payload: { migrateStatus: 'migrateStatus' },
 } as const
 
-export interface VersionInfo { version: string; commit: string }
+// A host leaves out what it does not know.
+export interface VersionInfo { version?: string; commit?: string }
+export interface MigrationsInfo { migrations: { name: string; ran: boolean }[]; pending: string[] }
 export interface DeployInfo { at: string; state: string; id?: string }
 export interface CiInfo { state: string; url?: string }
 export interface HealthInfo { up: boolean; statusCode?: number; ms?: number }
@@ -31,6 +34,7 @@ export interface EnvironmentReadings {
 export interface SiteReadings {
   environments: Record<string, EnvironmentReadings>
   plan?: Reading<ReleasePlanInfo>
+  migrations?: Reading<MigrationsInfo>
 }
 
 export interface TenantSnapshot extends TenantEntry {
@@ -61,6 +65,7 @@ export interface SiteSnapshot {
   name: string
   environments: EnvironmentSnapshot[]
   releasePlan: Reading<ReleasePlanInfo>
+  migrations: Reading<MigrationsInfo>
   versions: VersionRow[]
 }
 
@@ -115,6 +120,13 @@ export function referencesOfSite(site: SiteConfig): Set<string> {
 }
 
 // Pure. Same config, readings and clock always give the same snapshot.
+// Why a site has no migrations reading, when the reader was not asked for one.
+function noMigrations(site: SiteConfig, now: Date): Reading<MigrationsInfo> | undefined {
+  if (!site.payload) return unknown('no Payload provider is configured', now)
+  if (site.readMigrations !== true) return unknown('migrations are not read unless the site sets readMigrations', now)
+  return undefined
+}
+
 export function buildSnapshot(
   config: ResolvedConfig,
   readings: Record<string, SiteReadings>,
@@ -156,7 +168,7 @@ export function buildSnapshot(
       version: e.version.value ?? 'unknown',
       commit: e.commit.value ?? 'unknown',
     }))
-    return { name: site.name, environments, releasePlan: prep(raw?.plan ?? (site.plan ? undefined : unknown('no plan provider is configured', now)), 'the release plan'), versions }
+    return { name: site.name, environments, releasePlan: prep(raw?.plan ?? (site.plan ? undefined : unknown('no plan provider is configured', now)), 'the release plan'), migrations: prep(raw?.migrations ?? noMigrations(site, now), 'the migrations'), versions }
   })
   return { generatedAt: now.toISOString(), staleAfterMs: config.staleAfterMs, sites }
 }

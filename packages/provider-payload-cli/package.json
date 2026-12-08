@@ -1,0 +1,20 @@
+{
+  "name": "@extantape/parity-provider-payload-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Payload CLI provider for Parity: reads migration status and plans migrate, generate and script runs.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": { "@extantape/parity-provider-kit": "workspace:*" },
+  "devDependencies": { "vitest": "^3.0.0" }
+}

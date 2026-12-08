@@ -1,0 +1,20 @@
+{
+  "name": "@extantape/parity-provider-vercel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Vercel provider for Parity: reads the latest deployment, its commit and time, and URL health, and plans a redeploy.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": { "@extantape/parity-provider-kit": "workspace:*" },
+  "devDependencies": { "vitest": "^3.0.0" }
+}
