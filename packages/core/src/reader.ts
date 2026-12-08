@@ -53,7 +53,8 @@ export async function readSite(site: SiteConfig, tenants: TenantEntry[], now: Da
     }),
   )
   const plan = site.plan ? await read(site.plan, CAPABILITIES.plan.releasePlan) : undefined
-  const migrations = site.payload ? await read(site.payload, CAPABILITIES.payload.migrateStatus) : undefined
+  // Only when the site asks for it: the read starts Payload against the site's database.
+  const migrations = site.payload && site.readMigrations === true ? await read(site.payload, CAPABILITIES.payload.migrateStatus) : undefined
   return {
     environments: Object.fromEntries(entries),
     ...(plan ? { plan: plan as Reading<ReleasePlanInfo> } : {}),

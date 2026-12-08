@@ -80,8 +80,11 @@ function apiAddress(value: unknown, enterprise: boolean): string {
   return url.href.replace(/\/+$/, '')
 }
 
+// A plain branch name, by git's own rules for the parts between slashes: none is empty, starts with a
+// dot, or ends with a dot or ".lock".
 function isSafeRef(ref: string): boolean {
-  return REF.test(ref) && !ref.includes('..') && !ref.startsWith('/') && !ref.endsWith('/') && !ref.startsWith('-')
+  if (!REF.test(ref) || ref.includes('..') || ref.startsWith('-')) return false
+  return ref.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock'))
 }
 
 const encodeRef = (ref: string): string => ref.split('/').map(encodeURIComponent).join('/')

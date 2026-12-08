@@ -109,9 +109,40 @@ describe('what readSite asks for', () => {
       settings: { parse: () => null },
       can: { migrateStatus: async () => check('1 migration is waiting to run', status, fixtureNow) },
     }).load({}, { env: {} })
-    const config = validateConfig({ sites: [{ ...singleTenantSite(), payload }] })
+    const config = validateConfig({ sites: [{ ...singleTenantSite(), payload, readMigrations: true }] })
     const snapshot = buildSnapshot(config, { 'meadow-notes': await readSite(config.sites[0]!, [], fixtureNow) }, fixtureNow)
     expect(snapshot.sites[0]!.migrations).toMatchObject({ state: 'check', value: status })
+  })
+
+  it('never asks the Payload provider for migrations unless the site sets readMigrations', async () => {
+    let asked = 0
+    const payload = defineProvider<null>({
+      name: 'fake-payload',
+      kind: 'payload',
+      settings: { parse: () => null },
+      can: {
+        migrateStatus: async () => {
+          asked += 1
+          return check('1 migration is waiting to run', { migrations: [], pending: [] }, fixtureNow)
+        },
+      },
+    }).load({}, { env: {} })
+    for (const extra of [{}, { readMigrations: false }]) {
+      const config = validateConfig({ sites: [{ ...singleTenantSite(), payload, ...extra }] })
+      const readings = await readSite(config.sites[0]!, [], fixtureNow)
+      expect(readings.migrations).toBeUndefined()
+      const snapshot = buildSnapshot(config, { 'meadow-notes': readings }, fixtureNow)
+      expect(snapshot.sites[0]!.migrations).toMatchObject({ state: 'unknown', reason: 'migrations are not read unless the site sets readMigrations' })
+    }
+    expect(asked).toBe(0)
+    const on = validateConfig({ sites: [{ ...singleTenantSite(), payload, readMigrations: true }] })
+    await readSite(on.sites[0]!, [], fixtureNow)
+    expect(asked).toBe(1)
+  })
+
+  it('refuses a readMigrations that is not true or false, or that has no Payload provider', () => {
+    expect(() => validateConfig({ sites: [{ ...singleTenantSite(), readMigrations: 'yes' }] })).toThrow(/readMigrations must be true or false/)
+    expect(() => validateConfig({ sites: [{ ...singleTenantSite(), readMigrations: true }] })).toThrow(/readMigrations needs a payload provider/)
   })
 
   it('says unknown for migrations without a Payload provider', async () => {

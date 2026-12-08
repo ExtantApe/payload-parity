@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { runProviderContract } from '@extantape/parity-provider-kit/contract'
 import { createVercelProvider, type FetchLike } from '../src/index.js'
-import { HEALTH, HEALTH_BASE, PROJECT_ID, TEAM_ID, TOKEN, failingFetch, fixture, latestUrl, recordedFetch, redeployUrl, standardRoutes, type Recorded } from './recorded.js'
+import { HEALTH, HEALTH_BASE, PROJECT_ID, TEAM_ID, TOKEN, failingFetch, fixture, latestUrl, publicLookup, recordedFetch, redeployUrl, standardRoutes, type Recorded } from './recorded.js'
 
 const settings = {
   projectId: 'env:EXAMPLE_PROJECT_ID',
@@ -20,7 +20,7 @@ let recorded: Recorded = recordedFetch(standardRoutes())
 runProviderContract({
   makeProvider: (mode) => {
     if (mode === 'recorded') recorded = recordedFetch(standardRoutes())
-    return createVercelProvider({ fetch: mode === 'recorded' ? recorded.fetch : failingFetch })
+    return createVercelProvider({ lookup: publicLookup, fetch: mode === 'recorded' ? recorded.fetch : failingFetch })
   },
   settings,
   invalidSettings: [
@@ -38,7 +38,7 @@ runProviderContract({
 type Deployment = { created: number; meta: Record<string, string> } & Record<string, unknown>
 const ready = (): Deployment => (fixture('deployments-ready') as { deployments: [Deployment] }).deployments[0]
 
-const load = (fetch: FetchLike, raw: unknown = settings) => createVercelProvider({ fetch }).load(raw, sources)
+const load = (fetch: FetchLike, raw: unknown = settings) => createVercelProvider({ lookup: publicLookup, fetch }).load(raw, sources)
 
 describe('vercel provider', () => {
   it('is a host with status, health and a plan-first deploy', () => {
@@ -119,7 +119,7 @@ describe('vercel provider', () => {
         redirect = init.redirect
         return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('timed out'))))
       }
-      const r = await createVercelProvider({ fetch: slow, timeoutMs: 5 }).load(settings, sources).read('status')
+      const r = await createVercelProvider({ lookup: publicLookup, fetch: slow, timeoutMs: 5 }).load(settings, sources).read('status')
       expect(r).toMatchObject({ state: 'unknown', reason: 'Vercel could not be reached (timed out)' })
       expect(redirect).toBe('error')
     })
@@ -148,7 +148,7 @@ describe('vercel provider', () => {
 
     it('gives unknown when a secret is missing, and makes no call', async () => {
       const rec = recordedFetch(standardRoutes())
-      const r = await createVercelProvider({ fetch: rec.fetch }).load(settings, { env: {} }).read('status')
+      const r = await createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: {} }).read('status')
       expect(r.state).toBe('unknown')
       expect(r.reason).toContain('env:EXAMPLE_VERCEL_TOKEN')
       expect(rec.calls).toEqual([])
@@ -193,12 +193,81 @@ describe('vercel provider', () => {
       ]
       for (const address of refused) {
         const rec = recordedFetch(standardRoutes())
-        const p = createVercelProvider({ fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } })
+        const p = createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } })
         const r = await p.read('health', healthInput)
         expect(r.state, address).toBe('unknown')
         expect(rec.calls, address).toEqual([])
         expect(JSON.stringify(r), address).not.toContain(address)
       }
+    })
+    it('refuses private network addresses', async () => {
+      const refused = [
+        'http://10.0.0.5', 'http://10.255.255.255', 'http://172.16.0.1', 'http://172.31.255.254', 'http://192.168.1.10', 'http://100.64.0.1', 'http://100.127.255.254',
+        'http://[fc00::1]', 'http://[fd12:3456:789a::1]', 'http://[::ffff:10.0.0.5]', 'http://[::ffff:192.168.1.10]',
+      ]
+      for (const address of refused) {
+        const rec = recordedFetch(standardRoutes())
+        const r = await createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } }).read('health', healthInput)
+        expect(r.state, address).toBe('unknown')
+        expect(rec.calls, address).toEqual([])
+      }
+      // The neighbors of those ranges are public and still checked.
+      for (const address of ['http://172.32.0.1', 'http://100.128.0.1', 'http://11.0.0.1']) {
+        const rec = recordedFetch({ [`GET ${address}/`]: { body: 'ok' } })
+        const r = await createVercelProvider({ lookup: publicLookup, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } }).read('health', healthInput)
+        expect(r.state, address).toBe('ok')
+      }
+    })
+    it('looks a host name up first, and refuses one that resolves to this machine, its local link or a private network', async () => {
+      const answers: Record<string, string[]> = {
+        loopback: ['127.0.0.1'],
+        loopback6: ['::1'],
+        mapped: ['::ffff:127.0.0.1'],
+        linkLocal: ['169.254.169.254'],
+        private10: ['10.1.2.3'],
+        private172: ['172.20.0.9'],
+        private192: ['192.168.0.7'],
+        shared: ['100.64.1.1'],
+        uniqueLocal: ['fd00::7'],
+        mixed: ['203.0.113.10', '127.0.0.1'],
+        notAnAddress: ['localhost'],
+      }
+      for (const [name, addresses] of Object.entries(answers)) {
+        const rec = recordedFetch(standardRoutes())
+        const asked: string[] = []
+        const lookup = async (hostname: string) => {
+          asked.push(hostname)
+          return addresses.map((address) => ({ address }))
+        }
+        const r = await createVercelProvider({ lookup, fetch: rec.fetch }).load(settings, sources).read('health', healthInput)
+        expect(r, name).toMatchObject({ state: 'unknown', reason: 'the health address points at this machine, its local link or a private network, which is not checked' })
+        expect(asked, name).toEqual(['example-site.example.app'])
+        expect(rec.calls, name).toEqual([])
+      }
+    })
+    it('sends nothing when the host name cannot be looked up, and looks up no literal address', async () => {
+      const failing = [
+        async () => {
+          throw new Error('getaddrinfo ENOTFOUND')
+        },
+        async () => [],
+      ]
+      for (const lookup of failing) {
+        const rec = recordedFetch(standardRoutes())
+        const r = await createVercelProvider({ lookup, fetch: rec.fetch }).load(settings, sources).read('health', healthInput)
+        expect(r).toMatchObject({ state: 'unknown', reason: 'the health address could not be looked up' })
+        expect(rec.calls).toEqual([])
+      }
+      let asked = 0
+      const counting = async () => {
+        asked += 1
+        return [{ address: '203.0.113.10' }]
+      }
+      const address = 'http://203.0.113.20'
+      const rec = recordedFetch({ [`GET ${address}/`]: { body: 'ok' } })
+      const r = await createVercelProvider({ lookup: counting, fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } }).read('health', healthInput)
+      expect(r.state).toBe('ok')
+      expect(asked).toBe(0)
     })
     it('does not follow a redirect', async () => {
       const rec = recordedFetch({ [`GET ${HEALTH}`]: { status: 302 } })
@@ -215,7 +284,7 @@ describe('vercel provider', () => {
     it('is unknown when it does not answer, no address is given, the reference is missing or the address is odd', async () => {
       expect((await read(failingFetch)).reason).toBe('the health address did not answer')
       expect((await read(recordedFetch(standardRoutes()).fetch, {})).reason).toBe('no health address was given')
-      const missing = await createVercelProvider({ fetch: recordedFetch(standardRoutes()).fetch }).load(settings, { env: {} }).read('health', healthInput)
+      const missing = await createVercelProvider({ lookup: publicLookup, fetch: recordedFetch(standardRoutes()).fetch }).load(settings, { env: {} }).read('health', healthInput)
       expect(missing.state).toBe('unknown')
       expect(missing.reason).toContain('env:EXAMPLE_HEALTH_URL')
     })
@@ -286,6 +355,36 @@ describe('vercel provider', () => {
       expect(out.result?.state).toBe('ok')
       const post = rec.calls.find((c) => c.url === redeployUrl)
       expect(JSON.parse(post?.init.body ?? '{}')).toEqual({ name: 'example-site', deploymentId: 'dpl_madeUp001' })
+    })
+
+    it('reads a deployment with no target at all as a preview: built again for preview, never for production', async () => {
+      const bare: Record<string, unknown> = { ...ready() }
+      delete bare.target
+      const body = { deployments: [bare] }
+      const preview = recordedFetch({ ...standardRoutes(), [`GET ${latestUrl('preview', false, { branch: 'main' })}`]: { body } })
+      const p = load(preview.fetch, { ...settings, target: 'preview' })
+      const out = await p.apply('deploy', await p.plan('deploy', deployInput), { dryRun: false })
+      expect(out.result?.state).toBe('ok')
+      expect(JSON.parse(preview.calls.find((c) => c.url === redeployUrl)?.init.body ?? '{}')).toEqual({ name: 'example-site', deploymentId: 'dpl_madeUp001' })
+      // The same answer under a production provider is no production deployment, so nothing is planned or sent.
+      const production = recordedFetch({ ...standardRoutes(), [`GET ${branchUrl}`]: { body } })
+      await expect(load(production.fetch).plan('deploy', deployInput)).rejects.toThrow(/no production deployment/)
+      // And a plan made earlier is refused when the target has gone missing since.
+      const { plan } = await planned()
+      const later = await load(production.fetch).apply('deploy', plan, { dryRun: false })
+      expect(later.result?.state).toBe('failed')
+      expect(production.writes()).toBe(0)
+    })
+
+    it('refuses a branch with a part that is a dot, starts with a dot, or ends with a dot or .lock', async () => {
+      const rec = recordedFetch(standardRoutes())
+      const p = load(rec.fetch)
+      for (const branch of ['a/.', './a', '.hidden', 'a/.b', 'a./b', 'a.', 'a//b', 'a.lock', '/a', 'a/', '-a']) {
+        expect((await p.read('status', { branch })).state, branch).toBe('unknown')
+        expect((await p.read('lastDeploy', { branch })).state, branch).toBe('unknown')
+        await expect(p.plan('deploy', { branch }), branch).rejects.toThrow(/plain branch name/)
+      }
+      expect(rec.calls).toEqual([])
     })
 
     it('sends nothing when a newer deployment appeared, or the pinned one is no longer ready', async () => {

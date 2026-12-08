@@ -2,6 +2,22 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07: second review of the providers
+
+- Promises added:
+  - A refresh never starts Payload unless the site sets `readMigrations: true`, and the status command never gets a forced `NODE_ENV`.
+  - A health request goes to no loopback, link-local or private address, whether written as an address or reached through a host name.
+  - A refusal before anything starts reads `failed` in the Payload CLI provider, as in the kit and Vercel.
+  - A listed run file that links to an unlisted file does not run. With yarn and bun, a name with no package script does not run.
+  - A branch name has no part that is empty, starts with a dot, or ends with a dot or `.lock`.
+- Covered: `reader.test.ts` (off by default, off when false, on when true, config refusals), `payload-cli.test.ts` (45: the environment of the status command, refusals as `failed`, the link case, every yarn and bun form, a program, a file and a non-text script standing in for a missing script, a missing or unreadable `package.json`), `vercel.test.ts` (47: private ranges and their public neighbors, eleven lookup answers, a failed and an empty lookup, no lookup for a literal address, a deployment with no target under preview and production), `github.test.ts` (40: branch parts).
+- Gaps left:
+  - Whether `migrate:status` leaves a real Postgres or MongoDB database unchanged is unproven, which is the reason the read is opt-in.
+  - The system's own name lookup is not exercised: tests pass a made-up one so none asks a real name server.
+  - A name that resolves to a public address for the check and a local one for the request is not caught, because the request looks the name up again. Closing it needs a `fetch` that connects to the checked address, which the injected `fetch` does not offer.
+  - yarn and bun were not run, so their fallback to a program or file is taken from their documentation. For pnpm and npm the script is not looked for in `package.json`, since by their documentation both stop with an error when it is missing.
+  - No real command runner, live GitHub or live Vercel, as before.
+
 ## 2026-12-07: GitHub, Vercel and Payload CLI providers
 
 - Promises added:

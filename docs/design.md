@@ -73,7 +73,7 @@ defineProvider({
 The config example above is the intended shape. The packages today export `create<Name>Provider(options)`, and `load(settings, sources)` gives the object a config takes.
 
 - **GitHub:** `apiUrl` must be `https://api.github.com` unless `enterprise: true` is set, and holds no user name or password. `ci` reads the runs for the branch's latest commit. `workflow` (a file name) narrows it to one workflow.
-- **Vercel:** `status` and `lastDeploy` read the environment's branch. A `deploy` plan names one finished deployment and its commit, and `apply` refuses if that is no longer the latest. `health` takes a secret reference, refuses this machine and link-local addresses, and follows no redirect.
+- **Vercel:** `status` and `lastDeploy` read the environment's branch. A `deploy` plan names one finished deployment and its commit, and `apply` refuses if that is no longer the latest. `health` takes a secret reference, refuses this machine, link-local addresses and private networks, looks a host name up first and refuses it when any address it resolves to is one of those, and follows no redirect. The request looks the name up again, so a changed answer in between is not caught.
 - **Payload CLI:**
 
 ```ts
@@ -87,13 +87,13 @@ const payload = createPayloadCliProvider({ run, baseDir: import.meta.dirname }).
 }, { env: process.env })
 ```
 
-The caller supplies `run`. It starts the command with no shell, uses the environment it is given as the whole environment, and on timeout stops the whole process tree. `migrateStatus` runs no migration, but Payload connects to the database to answer, and the database adapter may create indexes or collections then.
+The caller supplies `run`. It starts the command with no shell, uses the environment it is given as the whole environment, and on timeout stops the whole process tree. `migrateStatus` runs no migration, but Payload connects to the database to answer, and the database adapter may create indexes or collections, or change the schema, then. So core reads it only for a site that sets `readMigrations: true`. The command gets `PAYLOAD_DROP_DATABASE=false` and whatever `NODE_ENV` the `env` setting gives it. A refusal before anything starts reads `failed`. A listed run file that is a link needs the file it leads to listed as well, and with yarn or bun a package script must be in `package.json`.
 
 API requests have a time limit and refuse redirects.
 
 ## State and screens
 
-Core builds one snapshot per site: environments in order, with version and commit, CI, last deploy, health, and changes waiting for the next environment, plus the release plan, the migrations (from the Payload provider) and the versions table. The UI only renders snapshots, and does not show migrations yet.
+Core builds one snapshot per site: environments in order, with version and commit, CI, last deploy, health, and changes waiting for the next environment, plus the release plan, the migrations (from the Payload provider, when the site sets `readMigrations: true`) and the versions table. The UI only renders snapshots, and does not show migrations yet.
 
 - Screens follow the 0.2 design in spec.md: Overview first, then views that presets add as tabs.
 - Reads happen on open, then every 60 seconds while a window is visible, and at once when a webhook arrives.

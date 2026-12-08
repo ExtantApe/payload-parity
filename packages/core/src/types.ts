@@ -36,6 +36,9 @@ export interface SiteConfig {
   name: string
   source: LoadedProvider
   payload?: LoadedProvider
+  // Off unless true. Reading migrations makes the Payload provider start Payload against the site's
+  // database on every refresh, so the host has to ask for it.
+  readMigrations?: boolean
   // Where the release cycle is kept, for example the plain-plan provider.
   plan?: LoadedProvider
   // In order, from dev to prod.

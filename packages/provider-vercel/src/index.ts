@@ -1,3 +1,4 @@
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import {
   check,
@@ -38,9 +39,14 @@ export interface FetchInit {
 /** The small part of `fetch` this provider uses. The global `fetch` fits. */
 export type FetchLike = (url: string, init: FetchInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
 
+/** Every address a host name resolves to. `lookup` from `node:dns/promises` with `all: true` fits. */
+export type LookupLike = (hostname: string) => Promise<{ address: string }[]>
+
 export interface VercelOptions {
   /** Defaults to the global `fetch`. Tests pass a recorded one. */
   fetch?: FetchLike
+  /** Resolves a health host name before the request. Defaults to the system's lookup. Tests pass a made-up one. */
+  lookup?: LookupLike
   /** How long one request may take, in milliseconds. Defaults to 30 seconds. */
   timeoutMs?: number
 }
@@ -181,7 +187,13 @@ async function latest(http: Http, s: Secrets, target: string, filter: Filter): P
     .sort((a, b) => b.deployedAt.localeCompare(a.deployedAt))[0]
 }
 
-const BRANCH = /^(?![-/])(?!.*\.\.)[A-Za-z0-9_.\-/]+(?<!\/)$/
+// A plain branch name, by git's own rules for the parts between slashes: none is empty, starts with a
+// dot, or ends with a dot or ".lock".
+const BRANCH_TEXT = /^(?![-/])(?!.*\.\.)[A-Za-z0-9_.\-/]+(?<!\/)$/
+const BRANCH = {
+  test: (branch: string): boolean =>
+    BRANCH_TEXT.test(branch) && branch.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock')),
+}
 
 // The branch a call names, or undefined when it names none.
 function branchFrom(input: unknown): string | undefined {
@@ -249,28 +261,58 @@ function deployPlan(settings: VercelSettings, pin: Pin): DeployPlan {
   }
 }
 
-// Addresses that point back at this machine or at its local link, in both families. IPv4-mapped IPv6
-// addresses are matched by the IPv4 rules.
+// Addresses that point back at this machine, at its local link or into a private network, in both
+// families. IPv4-mapped IPv6 addresses are matched by the IPv4 rules.
 const LOCAL = new BlockList()
 LOCAL.addSubnet('0.0.0.0', 8, 'ipv4')
+LOCAL.addSubnet('10.0.0.0', 8, 'ipv4')
+LOCAL.addSubnet('100.64.0.0', 10, 'ipv4')
 LOCAL.addSubnet('127.0.0.0', 8, 'ipv4')
 LOCAL.addSubnet('169.254.0.0', 16, 'ipv4')
+LOCAL.addSubnet('172.16.0.0', 12, 'ipv4')
+LOCAL.addSubnet('192.168.0.0', 16, 'ipv4')
 LOCAL.addSubnet('::', 96, 'ipv6')
 LOCAL.addSubnet('64:ff9b::', 96, 'ipv6')
+LOCAL.addSubnet('fc00::', 7, 'ipv6')
 LOCAL.addSubnet('fe80::', 10, 'ipv6')
 
+const NOT_CHECKED = 'the health address points at this machine, its local link or a private network, which is not checked'
+
+const bareHost = (hostname: string): string => hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
+
+const isLocalAddress = (address: string): boolean => {
+  const family = isIP(address)
+  return family !== 0 && LOCAL.check(address, family === 4 ? 'ipv4' : 'ipv6')
+}
+
 function isLocalHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
+  const host = bareHost(hostname)
   if (host === 'localhost' || host.endsWith('.localhost') || host === 'localhost.localdomain' || host === 'ip6-localhost') return true
-  const family = isIP(host)
-  return family !== 0 && LOCAL.check(host, family === 4 ? 'ipv4' : 'ipv6')
+  return isLocalAddress(host)
+}
+
+// A name can resolve to an address the rules above refuse, so every address it resolves to is checked
+// before the request. The request looks the name up again by itself, so a name server that answers
+// differently the second time is not caught here.
+async function checkResolved(lookup: LookupLike, address: string): Promise<void> {
+  const host = bareHost(new URL(address).hostname)
+  if (isIP(host) !== 0) return
+  let found: { address: string }[]
+  try {
+    found = await lookup(host)
+  } catch {
+    throw new Explained('the health address could not be looked up')
+  }
+  if (!Array.isArray(found) || found.length === 0) throw new Explained('the health address could not be looked up')
+  // An answer that is not an address is refused too.
+  if (found.some((a) => typeof a?.address !== 'string' || isIP(a.address) === 0 || isLocalAddress(a.address))) throw new Explained(NOT_CHECKED)
 }
 
 function parseHttp(text: string): URL {
   const url = new URL(text)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Explained('the health address is not an http or https address')
   if (url.username || url.password) throw new Explained('the health address must not hold a user name or password')
-  if (isLocalHost(url.hostname)) throw new Explained('the health address points at this machine or its local link, which is not checked')
+  if (isLocalHost(url.hostname)) throw new Explained(NOT_CHECKED)
   return url
 }
 
@@ -304,6 +346,7 @@ export function createVercelProvider(options: VercelOptions = {}): Provider<Verc
     fetch: options.fetch ?? ((url, init) => globalThis.fetch(url, init)),
     timeoutMs: options.timeoutMs ?? 30_000,
   }
+  const lookup: LookupLike = options.lookup ?? ((hostname) => dnsLookup(hostname, { all: true }))
 
   return defineProvider<VercelSettings>({
     name: 'vercel',
@@ -351,6 +394,7 @@ export function createVercelProvider(options: VercelOptions = {}): Provider<Verc
         let url: string
         try {
           url = healthAddress(base, input.path ?? '')
+          await checkResolved(lookup, url)
         } catch (e) {
           return unknown(explain(e, 'the health address is not an http or https address'), ctx.now())
         }

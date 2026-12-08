@@ -8,6 +8,11 @@ Parity: the pipeline console for Payload. Watch each site move from dev to test 
 
 See [docs/spec.md](docs/spec.md) until more of it is built. What exists today is core (the config, the provider registry and the snapshot of each site) and the provider kit: `defineProvider`, the `Reading` type (a failed read is `unknown` with a reason, never zero), secret references such as `env:NAME`, writes that return a plan before they act, and the contract tests every provider has to pass.
 
+Two limits to know about:
+
+- **Migrations are read only when asked.** A site with a Payload provider shows its migrations only when it sets `readMigrations: true`. Reading them runs `payload migrate:status`, which starts Payload against that site's database on every refresh, and a database adapter may create indexes or change the schema as it connects. The provider sets `PAYLOAD_DROP_DATABASE=false` for that command and leaves `NODE_ENV` to the provider's `env` setting. Turn it on only for a database where that is acceptable.
+- **Health checks stay off private addresses.** The Vercel provider's `health` refuses this machine, link-local addresses and private networks, and looks a host name up first to check what it resolves to. The request looks the name up a second time by itself, so a name server that changes its answer in between is not caught.
+
 ## Build
 
 You need Node 22 or later and pnpm 11. The pnpm version is pinned in `package.json`, so Corepack picks it up.

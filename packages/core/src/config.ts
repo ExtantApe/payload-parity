@@ -54,6 +54,8 @@ export function validateConfig(input: unknown): ResolvedConfig {
       checkProvider(site.source, 'source', `${at}.source`, problems)
       if (site.payload !== undefined) checkProvider(site.payload, 'payload', `${at}.payload`, problems)
       if (site.plan !== undefined) checkProvider(site.plan, 'plan', `${at}.plan`, problems)
+      if (site.readMigrations !== undefined && typeof site.readMigrations !== 'boolean') problems.push(`${at}.readMigrations must be true or false`)
+      else if (site.readMigrations === true && site.payload === undefined) problems.push(`${at}.readMigrations needs a payload provider on the site`)
       checkMode(site.release, `${at}.release`, problems)
       checkTenants(site.tenants, `${at}.tenants`, problems)
 

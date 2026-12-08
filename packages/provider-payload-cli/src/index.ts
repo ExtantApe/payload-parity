@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   check,
@@ -75,9 +75,11 @@ export interface PayloadCliOptions {
 /** The only variables taken from the host, so the package manager can be found and write temp files. */
 export const HOST_ENV = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATHEXT', 'TMPDIR', 'TEMP', 'TMP']
 
-// Payload connects the database to answer migrate:status. In production an adapter can run migrations
-// as it connects, and PAYLOAD_DROP_DATABASE empties the database, so the status run turns both off.
-const STATUS_ENV = { NODE_ENV: 'development', PAYLOAD_DROP_DATABASE: 'false' }
+// Payload connects the database to answer migrate:status, and PAYLOAD_DROP_DATABASE empties the
+// database as it connects, so the status run turns that off. NODE_ENV is left to the settings' `env`:
+// a database adapter can change the schema as it connects in development and run migrations in
+// production, so no value is safe to force. Core reads this only for a site that asks for it.
+const STATUS_ENV = { PAYLOAD_DROP_DATABASE: 'false' }
 
 const MANAGERS: PackageManager[] = ['pnpm', 'npm', 'yarn', 'bun']
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/
@@ -181,21 +183,42 @@ function describePlan(settings: PayloadCliSettings, action: string, act: Action)
 
 class Explained extends Error {}
 
-// The file must really be inside the project once every link is followed, and outside node_modules.
-async function checkRunFile(cwd: string, file: string): Promise<void> {
+// A refusal made before anything was started. Nothing ran, so the reading is `failed`, as it is when
+// the kit or another provider refuses a plan.
+class Refused extends Error {}
+
+// The file must really be inside the project once every link is followed, outside node_modules, and
+// the file it leads to must be on the list too: a listed link cannot stand in for an unlisted file.
+async function checkRunFile(settings: PayloadCliSettings, file: string): Promise<void> {
   let inside: string
   try {
-    const root = await realpath(cwd)
+    const root = await realpath(settings.cwd)
     const real = await realpath(resolve(root, file))
     inside = relative(root, real)
     if (!(await stat(real)).isFile()) throw new Error('not a file')
   } catch {
-    throw new Explained('the script file was not found in the project, so nothing ran')
+    throw new Refused('the script file was not found in the project, so nothing ran')
   }
   const parts = inside.split(sep)
-  if (isAbsolute(inside) || parts[0] === '..') throw new Explained('the script file is outside the project, so nothing ran')
-  if (parts.some((part) => part.toLowerCase() === 'node_modules')) throw new Explained('the script file is inside node_modules, so nothing ran')
-  if (!isRunFile(parts.join('/'))) throw new Explained('the script file leads to a file that cannot be run, so nothing ran')
+  if (isAbsolute(inside) || parts[0] === '..') throw new Refused('the script file is outside the project, so nothing ran')
+  if (parts.some((part) => part.toLowerCase() === 'node_modules')) throw new Refused('the script file is inside node_modules, so nothing ran')
+  const real = parts.join('/')
+  if (!isRunFile(real)) throw new Refused('the script file leads to a file that cannot be run, so nothing ran')
+  if (real !== file && !settings.runFiles.includes(real)) throw new Refused('the script file is a link to a file that is not in the runFiles list, so nothing ran')
+}
+
+// `yarn run` and `bun run` fall back to a program in node_modules/.bin, and bun to a file, when the
+// project has no package script of that name. So for those two the script must be in package.json.
+async function checkScript(settings: PayloadCliSettings, name: string): Promise<void> {
+  if (settings.packageManager !== 'yarn' && settings.packageManager !== 'bun') return
+  let scripts: unknown
+  try {
+    scripts = (JSON.parse(await readFile(resolve(settings.cwd, 'package.json'), 'utf8')) as { scripts?: unknown }).scripts
+  } catch {
+    throw new Refused("the project's package.json could not be read, so nothing ran")
+  }
+  const found = typeof scripts === 'object' && scripts !== null && Object.hasOwn(scripts, name) && typeof (scripts as Record<string, unknown>)[name] === 'string'
+  if (!found) throw new Refused(`the project's package.json has no "${name}" script, so nothing ran`)
 }
 
 async function resolveEnv(ctx: CallContext<PayloadCliSettings>): Promise<Record<string, string>> {
@@ -284,8 +307,9 @@ function writeAction(
         const act = parseKey((plan as Partial<PlanWithAction>).command, plan.action, action, ctx.settings)
         const expected = describePlan(ctx.settings, action, act)
         if (plan.summary !== expected.summary || plan.reversible !== expected.reversible || JSON.stringify(plan.steps) !== JSON.stringify(expected.steps))
-          throw new Explained('the plan does not say what would run, so nothing ran; make a new plan')
-        if (action === 'run' && act.kind === 'payload') await checkRunFile(ctx.settings.cwd, act.args[1] as string)
+          throw new Refused('the plan does not say what would run, so nothing ran; make a new plan')
+        if (action === 'run' && act.kind === 'payload') await checkRunFile(ctx.settings, act.args[1] as string)
+        if (act.kind === 'script') await checkScript(ctx.settings, act.name)
         const result = await execute(run, ctx, act)
         const bad = endedBadly(result, action)
         // A command that was cut off may have done part of its work, so that is not a plain failure.
@@ -293,6 +317,8 @@ function writeAction(
         if (bad) return failed(bad, ctx.now())
         return ok({ action, exitCode: 0 }, ctx.now())
       } catch (e) {
+        // A refusal happens before anything starts, so it is a plain failure, as in the kit.
+        if (e instanceof Refused) return failed(e.message, ctx.now())
         if (e instanceof Explained || e instanceof SecretError) return unknown(e.message, ctx.now())
         return unknown(`${action} could not be run`, ctx.now())
       }
@@ -302,7 +328,7 @@ function writeAction(
 
 // Turns a plan's command text back into an action, but only one that the named capability may plan.
 function parseKey(text: unknown, planAction: string, capability: string, settings: PayloadCliSettings): Action {
-  if (planAction !== capability || typeof text !== 'string') throw new Explained('the plan does not belong to this action')
+  if (planAction !== capability || typeof text !== 'string') throw new Refused('the plan does not belong to this action, so nothing ran')
   const fixed: Record<string, string> = {
     migrate: 'payload migrate',
     generateTypes: 'payload generate:types',
@@ -310,7 +336,7 @@ function parseKey(text: unknown, planAction: string, capability: string, setting
   }
   const fixedText = fixed[capability]
   if (fixedText !== undefined) {
-    if (text !== fixedText) throw new Explained('the plan does not match the action')
+    if (text !== fixedText) throw new Refused('the plan does not match the action, so nothing ran')
     return { kind: 'payload', args: text.split(' ').slice(1) }
   }
   const [head, ...rest] = text.split(' ')
@@ -319,7 +345,7 @@ function parseKey(text: unknown, planAction: string, capability: string, setting
   if (capability === 'run' && head === 'payload' && rest[0] === 'run' && rest.length === 2 && settings.runFiles.includes(rest[1] as string))
     return { kind: 'payload', args: rest }
   if (capability === 'script' && head === 'script' && rest.length === 1 && settings.scripts.includes(rest[0] as string)) return { kind: 'script', name: rest[0] as string }
-  throw new Explained('the plan does not match the action')
+  throw new Refused('the plan does not match the action, so nothing ran')
 }
 
 function need(input: Record<string, unknown> | undefined, key: string, what: string): string {

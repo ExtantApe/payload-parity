@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { API, type FetchInit, type FetchLike } from '../src/index.js'
+import { API, type FetchInit, type FetchLike, type LookupLike } from '../src/index.js'
 
 export const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${name}.json`, import.meta.url)), 'utf8'))
@@ -58,6 +58,9 @@ export const standardRoutes = (latest = 'deployments-ready'): Record<string, Rou
   [`POST ${redeployUrl}`]: { body: fixture('redeploy-created') },
   [`GET ${HEALTH}`]: { body: 'ok' },
 })
+
+// Every made-up host name resolves to one public documentation address, so no test asks a real name server.
+export const publicLookup: LookupLike = async () => [{ address: '203.0.113.10' }]
 
 export const failingFetch: FetchLike = async () => {
   throw new Error('connect ECONNREFUSED 127.0.0.1:443')

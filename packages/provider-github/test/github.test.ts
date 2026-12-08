@@ -172,6 +172,19 @@ describe('github provider', () => {
       expect(rec.calls).toEqual([])
       expect((await p.read('compare', { base: 'main', head: 'nope' })).reason).toContain('(404)')
     })
+    it('refuses a branch with a part that is a dot, starts with a dot, or ends with a dot or .lock', async () => {
+      const rec = recordedFetch(standardRoutes())
+      const p = load(rec.fetch)
+      for (const head of ['a/.', './a', '.hidden', 'a/.b', 'a./b', 'a.', 'a//b', 'a.lock', 'a.lock/b', '/a', 'a/']) {
+        expect((await p.read('compare', { base: 'main', head })).state, head).toBe('unknown')
+        expect((await p.read('ci', { branch: head })).state, head).toBe('unknown')
+      }
+      expect(rec.calls).toEqual([])
+      expect(() => createGithubProvider({ fetch: rec.fetch }).load({ ...settings, branch: 'a/.' }, sources)).toThrow(/plain branch name/)
+      // Dots inside a part are fine.
+      expect((await p.read('compare', { base: 'dev', head: 'feature/pond' })).state).toBe('ok')
+      expect(() => createGithubProvider({ fetch: rec.fetch }).load({ ...settings, branch: 'release/1.2.x' }, sources)).not.toThrow()
+    })
     it('is unknown when the answer has no count', async () => {
       const r = await load(recordedFetch({ [compareUrl('main', 'dev')]: { body: { status: 'ahead' } } }).fetch).read('compare', { base: 'main', head: 'dev' })
       expect(r.state).toBe('unknown')
