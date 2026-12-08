@@ -2,6 +2,15 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-07: GitHub, Vercel and Payload CLI providers
+
+- Promises added:
+  - Only what the approved plan says runs: an edited plan, an unlisted file, a file that links out of the project or into `node_modules`, and a changed or unfinished deployment are all refused.
+  - A token goes only to the configured GitHub host, and a health request follows no redirect.
+  - A write that may have partly happened reads `unknown`. CI is judged on the branch's latest commit.
+- Covered: `payload-cli.test.ts`, `vercel.test.ts`, `github.test.ts` and `reader.test.ts` (branch passed to the host, migrations in the snapshot).
+- Gaps left: no real command runner, so the no-shell, environment and process tree rules are written down and untested. Nothing ran against live GitHub or Vercel. yarn and bun were not run. A health host name that resolves to a local address is not caught. The UI does not show migrations.
+
 ## 2026-12-07: review fixes for the provider kit and core
 
 - Promises added:

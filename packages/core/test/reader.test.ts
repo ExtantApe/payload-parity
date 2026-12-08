@@ -83,6 +83,44 @@ describe('readSite', () => {
   })
 })
 
+describe('what readSite asks for', () => {
+  it('tells the host which branch each environment is', async () => {
+    const site = singleTenantSite()
+    const asked: string[] = []
+    for (const env of site.environments) {
+      const host = env.host
+      env.host = {
+        ...host,
+        read: (name: string, input?: unknown) => {
+          if (name !== 'health') asked.push(`${env.name} ${name} ${(input as { branch?: string } | undefined)?.branch}`)
+          return host.read(name, input)
+        },
+      }
+    }
+    await readSite(site, [], fixtureNow)
+    expect(asked.sort()).toEqual(['dev lastDeploy dev', 'dev status dev', 'prod lastDeploy prod', 'prod status prod', 'test lastDeploy test', 'test status test'])
+  })
+
+  it('reads migrations from the Payload provider and puts them in the snapshot', async () => {
+    const status = { migrations: [{ name: '20260105_101500_add_ponds', ran: false }], pending: ['20260105_101500_add_ponds'] }
+    const payload = defineProvider<null>({
+      name: 'fake-payload',
+      kind: 'payload',
+      settings: { parse: () => null },
+      can: { migrateStatus: async () => check('1 migration is waiting to run', status, fixtureNow) },
+    }).load({}, { env: {} })
+    const config = validateConfig({ sites: [{ ...singleTenantSite(), payload }] })
+    const snapshot = buildSnapshot(config, { 'meadow-notes': await readSite(config.sites[0]!, [], fixtureNow) }, fixtureNow)
+    expect(snapshot.sites[0]!.migrations).toMatchObject({ state: 'check', value: status })
+  })
+
+  it('says unknown for migrations without a Payload provider', async () => {
+    const config = validateConfig({ sites: [singleTenantSite()] })
+    const snapshot = buildSnapshot(config, { 'meadow-notes': await readSite(config.sites[0]!, [], fixtureNow) }, fixtureNow)
+    expect(snapshot.sites[0]!.migrations).toMatchObject({ state: 'unknown', reason: 'no Payload provider is configured' })
+  })
+})
+
 describe('a provider that leaks', () => {
   it('cannot get a secret value into a snapshot through an ok or check reading', async () => {
     const TOKEN = 'tok-leaky-0987654321'

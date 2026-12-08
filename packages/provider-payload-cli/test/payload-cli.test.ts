@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runProviderContract } from '@extantape/parity-provider-kit/contract'
-import { createPayloadCliProvider, parseMigrateStatus, type CommandRunner } from '../src/index.js'
+import { HOST_ENV, createPayloadCliProvider, parseMigrateStatus, type CommandRunner } from '../src/index.js'
 import { DATABASE_URL, PAYLOAD_SECRET, failingRunner, recordedRunner, standardAnswers, text, type Recorded } from './recorded.js'
 
 const settings = {
   cwd: '/work/example-site',
   packageManager: 'pnpm',
   scripts: ['seed:test'],
+  runFiles: ['scripts/seed.ts'],
   env: { DATABASE_URI: 'env:EXAMPLE_DATABASE_URI', PAYLOAD_SECRET: 'env:EXAMPLE_PAYLOAD_SECRET' },
 }
 const env = { EXAMPLE_DATABASE_URI: DATABASE_URL, EXAMPLE_PAYLOAD_SECRET: PAYLOAD_SECRET }
@@ -39,6 +43,30 @@ runProviderContract({
 })
 
 const load = (run: CommandRunner, raw: unknown = settings) => createPayloadCliProvider({ run }).load(raw, sources)
+
+// A made-up project on disk, for the checks that look at real files. Only this folder is removed.
+let temp = ''
+let project = ''
+beforeAll(async () => {
+  temp = await mkdtemp(join(tmpdir(), 'parity-payload-cli-'))
+  project = join(temp, 'project')
+  const put = async (path: string) => {
+    await mkdir(dirname(join(temp, path)), { recursive: true })
+    await writeFile(join(temp, path), '')
+  }
+  await put('project/scripts/seed.ts')
+  await put('project/scripts/other.ts')
+  await put('project/node_modules/pkg/tool.js')
+  await put('project/notes.txt')
+  await put('outside/steal.ts')
+  await symlink(join(temp, 'outside', 'steal.ts'), join(project, 'scripts', 'out.ts'))
+  await symlink(join(temp, 'outside'), join(project, 'linked'))
+  await symlink(join(project, 'node_modules', 'pkg', 'tool.js'), join(project, 'scripts', 'dep.js'))
+  await symlink(join(project, 'notes.txt'), join(project, 'scripts', 'notes.ts'))
+})
+afterAll(async () => {
+  if (temp) await rm(temp, { recursive: true, force: true })
+})
 
 describe('payload-cli provider', () => {
   it('is a payload provider; only migrateStatus reads', () => {
@@ -127,7 +155,7 @@ describe('payload-cli provider', () => {
     })
 
     it('uses each package manager its own way', async () => {
-      const lines = { pnpm: 'pnpm exec payload', npm: 'npx --no-install payload', yarn: 'yarn payload', bun: 'bunx payload' }
+      const lines = { pnpm: 'pnpm exec payload', npm: 'npx --no-install payload', yarn: 'yarn exec payload', bun: 'bunx --no-install payload' }
       for (const [pm, prefix] of Object.entries(lines)) {
         const rec = recordedRunner({ [`${prefix} migrate:status`]: { stdout: text('migrate-status-clean') } })
         const r = await load(rec.run, { ...settings, packageManager: pm }).read('migrateStatus')
@@ -148,9 +176,9 @@ describe('payload-cli provider', () => {
     for (const [name, line, input] of cases) {
       it(`${name}: plans the command, does nothing by default, runs it only when dryRun is false`, async () => {
         const rec = recordedRunner(standardAnswers())
-        const p = load(rec.run)
+        const p = load(rec.run, { ...settings, cwd: project })
         const plan = await p.plan(name, input)
-        expect(plan.steps[0]).toBe(`Run \`${line}\` in /work/example-site`)
+        expect(plan.steps[0]).toBe(`Run \`${line}\` in ${project}`)
         expect((await p.apply(name, plan)).dryRun).toBe(true)
         expect(rec.calls).toEqual([])
         const out = await p.apply(name, plan, { dryRun: false })
@@ -205,6 +233,101 @@ describe('payload-cli provider', () => {
       const outside = await p.apply('script', { ...scriptPlan, command: 'script not-allowed' } as never, { dryRun: false })
       expect(outside.result?.state).toBe('unknown')
       expect(rec.calls).toEqual([])
+    })
+
+    it('refuses a plan whose words differ from what would run', async () => {
+      const rec = recordedRunner(standardAnswers())
+      const p = load(rec.run)
+      const harmless = await p.plan('generateTypes')
+      const plan = await p.plan('script', inputs.script)
+      const edits = [
+        { ...plan, summary: harmless.summary },
+        { ...plan, steps: harmless.steps },
+        { ...plan, steps: [...plan.steps, 'and nothing else'] },
+        { ...plan, reversible: true },
+      ]
+      for (const edited of edits) {
+        const out = await p.apply('script', edited, { dryRun: false })
+        expect(out.result).toMatchObject({ state: 'unknown', reason: 'the plan does not say what would run, so nothing ran; make a new plan' })
+      }
+      expect(rec.calls).toEqual([])
+    })
+
+    it('runs no file unless it is listed', async () => {
+      const rec = recordedRunner(standardAnswers())
+      const none = load(rec.run, { ...settings, cwd: project, runFiles: undefined })
+      await expect(none.plan('run', inputs.run)).rejects.toThrow(/not in the runFiles list/)
+      const p = load(rec.run, { ...settings, cwd: project })
+      await expect(p.plan('run', { file: 'scripts/other.ts' })).rejects.toThrow(/not in the runFiles list/)
+      const plan = await p.plan('run', inputs.run)
+      const out = await none.apply('run', plan, { dryRun: false })
+      expect(out.result?.state).toBe('unknown')
+      expect(rec.calls).toEqual([])
+    })
+
+    it('refuses a listed path in node_modules or leading out of the project', () => {
+      const up = '.'.repeat(2)
+      for (const file of ['node_modules/pkg/tool.js', 'a/Node_Modules/tool.js', `${up}/outside/steal.ts`, `scripts/${up}/${up}/steal.ts`, '/abs.ts'])
+        expect(() => load(recordedRunner().run, { ...settings, runFiles: [file] }), file).toThrow(/runFiles/)
+    })
+
+    it('follows links before it runs a file', async () => {
+      const rec = recordedRunner(standardAnswers())
+      const cases = {
+        'scripts/out.ts': 'outside the project',
+        'linked/steal.ts': 'outside the project',
+        'scripts/dep.js': 'inside node_modules',
+        'scripts/notes.ts': 'leads to a file that cannot be run',
+        'scripts/missing.ts': 'not found in the project',
+      }
+      for (const [file, why] of Object.entries(cases)) {
+        const p = load(rec.run, { ...settings, cwd: project, runFiles: [file] })
+        const out = await p.apply('run', await p.plan('run', { file }), { dryRun: false })
+        expect(out.result?.state, file).toBe('unknown')
+        expect(out.result?.reason, file).toContain(why)
+      }
+      expect(rec.calls).toEqual([])
+    })
+
+    it('reports a command that was cut off as unknown, since part of it may have run', async () => {
+      const apply = async (answer: object) => {
+        const p = load(recordedRunner({ 'pnpm exec payload migrate': answer }).run)
+        return (await p.apply('migrate', await p.plan('migrate'), { dryRun: false })).result
+      }
+      expect(await apply({ exitCode: null, timedOut: true })).toMatchObject({ state: 'unknown', reason: 'migrate ran out of time, so it may have partly run' })
+      expect(await apply({ exitCode: null })).toMatchObject({ state: 'unknown', reason: 'migrate was stopped before it finished, so it may have partly run' })
+    })
+  })
+
+  describe('the command environment', () => {
+    it('is built from a short host list and the references, never the whole process environment', async () => {
+      process.env.PARITY_TEST_SENTINEL = 'made-up-sentinel'
+      try {
+        const rec = recordedRunner(standardAnswers())
+        const p = load(rec.run, { ...settings, env: { ...settings.env, NODE_ENV: 'env:EXAMPLE_PAYLOAD_SECRET' } })
+        await p.read('migrateStatus')
+        await p.apply('migrate', await p.plan('migrate'), { dryRun: false })
+        const [status, migrate] = rec.calls.map((c) => c.env)
+        for (const sent of [status, migrate]) {
+          const allowed = [...HOST_ENV, 'DATABASE_URI', 'PAYLOAD_SECRET', 'NODE_ENV', 'PAYLOAD_DROP_DATABASE']
+          expect(Object.keys(sent ?? {}).filter((k) => !allowed.includes(k))).toEqual([])
+          expect(sent?.PATH).toBe(process.env.PATH)
+        }
+        // The status read cannot be turned into a production or database-dropping start.
+        expect(status).toMatchObject({ NODE_ENV: 'development', PAYLOAD_DROP_DATABASE: 'false' })
+        expect(migrate?.NODE_ENV).toBe(PAYLOAD_SECRET)
+        expect(migrate).not.toHaveProperty('PAYLOAD_DROP_DATABASE')
+      } finally {
+        delete process.env.PARITY_TEST_SENTINEL
+      }
+    })
+  })
+
+  describe('the project folder', () => {
+    it('resolves a relative cwd from baseDir, and refuses one without it', () => {
+      expect(() => load(recordedRunner().run, { ...settings, cwd: '.' })).toThrow(/cwd must be absolute/)
+      const p = createPayloadCliProvider({ run: recordedRunner().run, baseDir: '/work/config' }).load({ ...settings, cwd: 'site' }, sources)
+      expect(p.settings.cwd).toBe(resolve('/work/config', 'site'))
     })
   })
 

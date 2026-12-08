@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { runProviderContract } from '@extantape/parity-provider-kit/contract'
 import { createGithubProvider, type FetchLike } from '../src/index.js'
-import { API, compareUrl, failingFetch, fixture, recordedFetch, standardRoutes } from './recorded.js'
+import { API, DEV_SHA, MAIN_SHA, compareUrl, failingFetch, fixture, recordedFetch, runsUrl, standardRoutes } from './recorded.js'
 
 const TOKEN = 'ghp_madeUpTokenValue1234567890'
 const settings = { repo: 'example-org/example-site', token: 'env:EXAMPLE_GITHUB_TOKEN' }
@@ -60,8 +60,15 @@ describe('github provider', () => {
   })
 
   describe('CI state', () => {
-    const ci = (name: string, branch = 'main') =>
-      load(recordedFetch({ [`${API}/actions/runs?branch=${branch}&per_page=1`]: { body: fixture(name) } }).fetch).read('ci', { branch })
+    type RunBody = Record<string, unknown>
+    // The branch head, then the runs listed for that commit.
+    const routes = (body: unknown, sha = MAIN_SHA) => ({ [`${API}/commits/main`]: { body: { sha } }, [runsUrl('main', sha)]: { body } })
+    const ci = (name: string) => {
+      const body = fixture(name) as { workflow_runs: { head_sha: string }[] }
+      return load(recordedFetch(routes(body, body.workflow_runs[0]?.head_sha ?? MAIN_SHA)).fetch).read('ci', { branch: 'main' })
+    }
+    const run = (more: RunBody): RunBody => ({ id: 1, workflow_id: 1, name: 'CI', status: 'completed', conclusion: 'success', head_sha: MAIN_SHA, html_url: 'https://github.com/example-org/example-site/actions/runs/1', ...more })
+    const ciOf = (runs: RunBody[], more: object = {}) => load(recordedFetch(routes({ workflow_runs: runs, ...more })).fetch).read('ci')
 
     it('is ok after a green run', async () => {
       const r = await ci('runs-success')
@@ -83,7 +90,67 @@ describe('github provider', () => {
     it('is unknown when no run exists, never green', async () => {
       const r = await ci('runs-none')
       expect(r.state).toBe('unknown')
-      expect(r.reason).toBe('no CI runs were found for main')
+      expect(r.reason).toBe('no CI runs were found for the latest commit on main')
+    })
+    it('ignores a green run for an older commit', async () => {
+      expect((await ciOf([run({ head_sha: DEV_SHA })])).state).toBe('unknown')
+    })
+    it('weighs every workflow on the commit, newest run of each', async () => {
+      const green = run({})
+      const red = run({ id: 2, workflow_id: 2, name: 'Lint', conclusion: 'failure' })
+      expect((await ciOf([green, red])).reason).toBe('Lint ended with failure on a1b2c3d')
+      expect((await ciOf([green, run({ id: 3, workflow_id: 2, status: 'queued', conclusion: null })])).state).toBe('check')
+      expect((await ciOf([green, run({ id: 4, conclusion: 'failure' })])).state).toBe('ok')
+      expect((await ciOf([run({ conclusion: 'skipped' })])).state).toBe('check')
+      expect((await ciOf([green, run({ id: 5, workflow_id: 2, conclusion: 'skipped' })])).state).toBe('ok')
+      expect((await ciOf([green], { total_count: 101 })).reason).toBe('not every CI run for this commit was read')
+    })
+    it('writes every underscore as a space', async () => {
+      expect((await ciOf([run({ conclusion: 'action_required' })])).reason).toBe('CI ended with action required')
+      expect((await ciOf([run({ status: 'waiting_for_review', conclusion: null })])).reason).toBe('CI is waiting for review')
+    })
+    it('can be narrowed to one workflow', async () => {
+      const url = runsUrl('main', MAIN_SHA, 'actions/workflows/ci.yml/runs')
+      const rec = recordedFetch({ [`${API}/commits/main`]: { body: { sha: MAIN_SHA } }, [url]: { body: fixture('runs-success') } })
+      expect((await load(rec.fetch, { ...settings, workflow: 'ci.yml' }).read('ci')).state).toBe('ok')
+      expect(rec.calls[1]?.url).toBe(url)
+    })
+  })
+
+  describe('where the token may go', () => {
+    const at = (more: object) => () => createGithubProvider().load({ ...settings, ...more }, sources)
+
+    it('is api.github.com unless Enterprise is turned on', () => {
+      for (const apiUrl of ['https://git.example.com/api/v3', 'https://api.github.com.example.com', 'https://api.github.com:8443', 'https://api.github.com.']) {
+        expect(at({ apiUrl }), apiUrl).toThrow(/enterprise: true/)
+      }
+      expect(at({ apiUrl: 'https://git.example.com/api/v3', enterprise: 'yes' })).toThrow(/enterprise must be true or false/)
+      expect(at({ apiUrl: 'https://git.example.com/api/v3', enterprise: true })().settings.apiUrl).toBe('https://git.example.com/api/v3')
+      expect(at({ apiUrl: 'https://API.GitHub.com:443/' })().settings.apiUrl).toBe('https://api.github.com')
+    })
+
+    it('never holds a user name, password, query or fragment, even with Enterprise on', () => {
+      for (const apiUrl of ['https://api.github.com@example.com', 'https://user:pass@example.com','https://api.github.com?x=1', 'https://api.github.com#x']) {
+        expect(at({ apiUrl, enterprise: true }), apiUrl).toThrow(/no user name, password/)
+      }
+    })
+
+    it('comes from the settings only, and requests refuse redirects and time out', async () => {
+      let seen: { url: string; redirect: string } | undefined
+      const slow: FetchLike = (url, init) => {
+        seen = { url, redirect: init.redirect }
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('timed out'))))
+      }
+      const r = await createGithubProvider({ fetch: slow, timeoutMs: 5 }).load(settings, sources).read('commit', { apiUrl: 'https://git.example.com' })
+      expect(r).toMatchObject({ state: 'unknown', reason: 'GitHub could not be reached (timed out)' })
+      expect(seen).toEqual({ url: `${API}/commits/main`, redirect: 'error' })
+    })
+
+    it('refuses a repo or workflow that could step to another path', () => {
+      const up = '.'.repeat(2)
+      for (const repo of [`${up}/${up}`, `${up}/site`, `org/${up}`, 'org/.', './site', 'a.b/site']) expect(at({ repo }), repo).toThrow(/owner\/name/)
+      expect(at({ repo: 'example-org/.github' })).not.toThrow()
+      for (const workflow of [`${up}/x.yml`, 'a/b.yml', 'ci', '.yml']) expect(at({ workflow }), workflow).toThrow(/workflow file name/)
     })
   })
 
@@ -161,7 +228,7 @@ describe('github provider', () => {
       const rec = recordedFetch(standardRoutes())
       const p = load(rec.fetch)
       const out = [await p.read('branches'), await p.read('commit'), await p.read('pullRequests'), await p.read('ci')]
-      expect(rec.calls.length).toBe(4)
+      expect(rec.calls.length).toBe(5)
       for (const c of rec.calls) {
         expect(c.url).not.toContain(TOKEN)
         expect(c.headers.authorization).toBe(`Bearer ${TOKEN}`)

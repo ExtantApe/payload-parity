@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { runProviderContract } from '@extantape/parity-provider-kit/contract'
 import { createVercelProvider, type FetchLike } from '../src/index.js'
-import { HEALTH, HEALTH_BASE, PROJECT_ID, TEAM_ID, TOKEN, failingFetch, latestUrl, recordedFetch, redeployUrl, standardRoutes, type Recorded } from './recorded.js'
+import { HEALTH, HEALTH_BASE, PROJECT_ID, TEAM_ID, TOKEN, failingFetch, fixture, latestUrl, recordedFetch, redeployUrl, standardRoutes, type Recorded } from './recorded.js'
 
 const settings = {
   projectId: 'env:EXAMPLE_PROJECT_ID',
@@ -11,6 +11,10 @@ const settings = {
 const env = { EXAMPLE_PROJECT_ID: PROJECT_ID, EXAMPLE_VERCEL_TOKEN: TOKEN, EXAMPLE_TEAM_ID: TEAM_ID, EXAMPLE_HEALTH_URL: HEALTH_BASE }
 const healthInput = { url: 'env:EXAMPLE_HEALTH_URL' }
 const sources = { env }
+const deployInput = { branch: 'main' }
+const COMMIT = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+const readyUrl = latestUrl('production', false, { ready: true })
+const branchUrl = latestUrl('production', false, { branch: 'main' })
 
 let recorded: Recorded = recordedFetch(standardRoutes())
 runProviderContract({
@@ -27,9 +31,12 @@ runProviderContract({
     { ...settings, teamId: TEAM_ID },
   ],
   secrets: { env },
-  inputs: { health: healthInput },
+  inputs: { health: healthInput, deploy: deployInput },
   writeCount: () => recorded.writes(),
 })
+
+type Deployment = { created: number; meta: Record<string, string> } & Record<string, unknown>
+const ready = (): Deployment => (fixture('deployments-ready') as { deployments: [Deployment] }).deployments[0]
 
 const load = (fetch: FetchLike, raw: unknown = settings) => createVercelProvider({ fetch }).load(raw, sources)
 
@@ -49,9 +56,10 @@ describe('vercel provider', () => {
       expect(r.value).toEqual({ version: '1.4.0', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' })
     })
 
-    it('is check, with unknown parts named, when the deployment records no version', async () => {
+    it('is check, and leaves the version out, when the deployment records no version', async () => {
       const r = await load(recordedFetch(standardRoutes('deployments-no-version')).fetch).read('status')
-      expect(r).toMatchObject({ state: 'check', reason: 'the deployment has no version recorded', value: { version: 'unknown' } })
+      expect(r).toMatchObject({ state: 'check', reason: 'the deployment has no version recorded' })
+      expect(r.value).toEqual({ commit: COMMIT })
     })
 
     it('reads the last deploy: when, how it ended and its id', async () => {
@@ -65,13 +73,32 @@ describe('vercel provider', () => {
     it('adds the team when one is set, and asks for the preview target when set', async () => {
       const rec = recordedFetch(standardRoutes())
       await load(rec.fetch, { ...settings, teamId: 'env:EXAMPLE_TEAM_ID' }).read('status')
-      expect(rec.calls[0]?.url).toBe(latestUrl('production', true))
-      const pre = recordedFetch({ [`GET ${latestUrl('preview')}`]: { body: standardRoutes()[`GET ${latestUrl()}`]?.body } })
+      expect(rec.calls[0]?.url).toBe(latestUrl('production', true, { ready: true }))
+      // Vercel gives a preview deployment a null target.
+      const body = { deployments: [{ ...ready(), target: null }] }
+      const pre = recordedFetch({ [`GET ${latestUrl('preview', false, { ready: true })}`]: { body } })
       expect((await load(pre.fetch, { ...settings, target: 'preview' }).read('status')).state).toBe('ok')
     })
 
+    it('reads the latest ready deployment, even when a newer build failed', async () => {
+      const newer = { ...ready(), uid: 'dpl_madeUp009', state: 'ERROR', created: ready().created + 60_000 }
+      const rec = recordedFetch({ [`GET ${readyUrl}`]: { body: { deployments: [newer, ready()] } } })
+      expect(await load(rec.fetch).read('status')).toMatchObject({ state: 'ok', value: { commit: COMMIT } })
+    })
+
+    it('asks for the branch, and drops an answer from another branch or target', async () => {
+      const url = latestUrl('production', false, { branch: 'dev', ready: true })
+      const other = [ready(), { ...ready(), target: null, meta: { ...ready().meta, githubCommitRef: 'dev' } }]
+      const rec = recordedFetch({ [`GET ${url}`]: { body: { deployments: other } } })
+      const r = await load(rec.fetch).read('status', { branch: 'dev' })
+      expect(rec.calls[0]?.url).toBe(url)
+      expect(r).toMatchObject({ state: 'unknown', reason: 'Vercel has no ready production deployment for this project on dev' })
+      const last = recordedFetch({ [`GET ${latestUrl('production', false, { branch: 'dev' })}`]: { body: { deployments: other } } })
+      expect((await load(last.fetch).read('lastDeploy', { branch: 'dev' })).state).toBe('unknown')
+    })
+
     it('maps each deployment state', async () => {
-      const state = async (name: string) => load(recordedFetch(standardRoutes(name)).fetch).read('status')
+      const state = async (name: string) => load(recordedFetch(standardRoutes(name)).fetch).read('lastDeploy')
       expect((await state('deployments-building')).state).toBe('check')
       const error = await state('deployments-error')
       expect(error).toMatchObject({ state: 'failed', reason: 'the latest deployment ended as error' })
@@ -83,7 +110,18 @@ describe('vercel provider', () => {
 
     it('is unknown when there is no deployment, never an empty ok', async () => {
       const r = await load(recordedFetch(standardRoutes('deployments-none')).fetch).read('status')
-      expect(r).toMatchObject({ state: 'unknown', reason: 'Vercel has no production deployment for this project' })
+      expect(r).toMatchObject({ state: 'unknown', reason: 'Vercel has no ready production deployment for this project' })
+    })
+
+    it('gives up on a request that takes too long, and refuses redirects', async () => {
+      let redirect: string | undefined
+      const slow: FetchLike = (_url, init) => {
+        redirect = init.redirect
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('timed out'))))
+      }
+      const r = await createVercelProvider({ fetch: slow, timeoutMs: 5 }).load(settings, sources).read('status')
+      expect(r).toMatchObject({ state: 'unknown', reason: 'Vercel could not be reached (timed out)' })
+      expect(redirect).toBe('error')
     })
 
     const cases: [string, number, string][] = [
@@ -95,16 +133,16 @@ describe('vercel provider', () => {
     ]
     for (const [name, status, text] of cases) {
       it(`gives unknown for ${name}`, async () => {
-        const r = await load(recordedFetch({ [`GET ${latestUrl()}`]: { status } }).fetch).read('status')
+        const r = await load(recordedFetch({ [`GET ${readyUrl}`]: { status } }).fetch).read('status')
         expect(r.state).toBe('unknown')
         expect(r.reason).toContain(text)
       })
     }
 
     it('gives unknown for an unreadable answer and for the wrong shape', async () => {
-      const bad = await load(recordedFetch({ [`GET ${latestUrl()}`]: { unreadable: true } }).fetch).read('status')
+      const bad = await load(recordedFetch({ [`GET ${readyUrl}`]: { unreadable: true } }).fetch).read('status')
       expect(bad.reason).toBe('Vercel gave an answer that could not be read')
-      const shape = await load(recordedFetch({ [`GET ${latestUrl()}`]: { body: { deployments: [{ uid: 'x' }] } } }).fetch).read('status')
+      const shape = await load(recordedFetch({ [`GET ${readyUrl}`]: { body: { deployments: [{ uid: 'x' }] } } }).fetch).read('status')
       expect(shape.reason).toBe('the Vercel answer did not have the expected shape')
     })
 
@@ -132,13 +170,42 @@ describe('vercel provider', () => {
     it('adds a path, and refuses one that is not plain', async () => {
       const rec = recordedFetch({ [`GET ${HEALTH_BASE}/api/health`]: { body: {} } })
       expect((await read(rec.fetch, { ...healthInput, path: '/api/health' })).state).toBe('ok')
-      for (const path of ['api', '/a b', '/x/' + '.'.repeat(2) + '/y']) {
-        const r = await read(recordedFetch(standardRoutes()).fetch, { ...healthInput, path })
-        expect(r.state, path).toBe('unknown')
+      const up = '.'.repeat(2)
+      const paths = ['api', '/a b', `/x/${up}/y`, '/x/%2e%2e/y', '/x/%2E./y', '/x/%2e/y', '/x%2f%2e%2e%2fy', '/x/%252e%252e/y', '/x\\y', '/x/%zz', '/a#b']
+      for (const path of paths) {
+        const other = recordedFetch(standardRoutes())
+        expect((await read(other.fetch, { ...healthInput, path })).state, path).toBe('unknown')
+        expect(other.calls, path).toEqual([])
       }
     })
-    it('accepts a plain address too', async () => {
-      expect((await read(recordedFetch(standardRoutes()).fetch, { url: HEALTH })).state).toBe('ok')
+    it('takes a secret reference only, never a plain address', async () => {
+      const rec = recordedFetch(standardRoutes())
+      const r = await read(rec.fetch, { url: HEALTH_BASE })
+      expect(r).toMatchObject({ state: 'unknown', reason: 'the health address must be a secret reference such as env:EXAMPLE_SITE_URL' })
+      expect(rec.calls).toEqual([])
+    })
+    it('refuses user names, other schemes and addresses that point back at this machine', async () => {
+      const refused = [
+        'https://user:pass@example.com', 'https://user@example.com','ftp://example.app', 'not an address',
+        'http://localhost', 'http://localhost.', 'http://api.localhost:3000', 'http://127.0.0.1', 'http://127.9.9.9', 'http://2130706433', 'http://0x7f.1', 'http://0.0.0.0',
+        'http://169.254.169.254', 'http://[::1]', 'http://[::]', 'http://[0:0:0:0:0:0:0:1]', 'http://[fe80::1]', 'http://[febf::1]',
+        'http://[::ffff:127.0.0.1]', 'http://[::ffff:169.254.169.254]', 'http://[::ffff:7f00:1]', 'http://[::127.0.0.1]', 'http://[64:ff9b::7f00:1]',
+      ]
+      for (const address of refused) {
+        const rec = recordedFetch(standardRoutes())
+        const p = createVercelProvider({ fetch: rec.fetch }).load(settings, { env: { EXAMPLE_HEALTH_URL: address } })
+        const r = await p.read('health', healthInput)
+        expect(r.state, address).toBe('unknown')
+        expect(rec.calls, address).toEqual([])
+        expect(JSON.stringify(r), address).not.toContain(address)
+      }
+    })
+    it('does not follow a redirect', async () => {
+      const rec = recordedFetch({ [`GET ${HEALTH}`]: { status: 302 } })
+      const r = await read(rec.fetch)
+      expect(r).toMatchObject({ state: 'failed', reason: 'the health address answered 302, a redirect, which is not followed' })
+      expect(rec.calls.map((c) => c.init.redirect)).toEqual(['manual'])
+      expect(rec.calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
     })
     it('is failed when the address answers with an error, with no value', async () => {
       const r = await read(recordedFetch({ [`GET ${HEALTH}`]: { status: 503 } }).fetch)
@@ -151,7 +218,6 @@ describe('vercel provider', () => {
       const missing = await createVercelProvider({ fetch: recordedFetch(standardRoutes()).fetch }).load(settings, { env: {} }).read('health', healthInput)
       expect(missing.state).toBe('unknown')
       expect(missing.reason).toContain('env:EXAMPLE_HEALTH_URL')
-      expect((await read(recordedFetch(standardRoutes()).fetch, { url: 'ftp://example.app' })).state).toBe('unknown')
     })
     it('sends no token to the address', async () => {
       const rec = recordedFetch(standardRoutes())
@@ -161,53 +227,109 @@ describe('vercel provider', () => {
   })
 
   describe('deploy', () => {
-    it('plans without any call, naming references and never values', async () => {
-      const rec = recordedFetch(standardRoutes())
-      const plan = await load(rec.fetch).plan('deploy')
-      expect(rec.calls).toEqual([])
+    const planned = async (routes = standardRoutes()) => {
+      const rec = recordedFetch(routes)
+      const p = load(rec.fetch)
+      return { rec, p, plan: await p.plan('deploy', deployInput) }
+    }
+    // Plans against one answer and applies against another, as time passing would.
+    const applyAfter = async (later: Record<string, unknown>[]) => {
+      const { plan } = await planned()
+      const rec = recordedFetch({ ...standardRoutes(), [`GET ${branchUrl}`]: { body: { deployments: later } } })
+      const out = await load(rec.fetch).apply('deploy', plan, { dryRun: false })
+      return { out, rec }
+    }
+
+    it('plans with reads only, pinned to the deployment, commit and branch, naming references and never values', async () => {
+      const { rec, plan } = await planned()
+      expect(rec.writes()).toBe(0)
+      expect(plan).toMatchObject({ deploymentId: 'dpl_madeUp001', commit: COMMIT, branch: 'main', reversible: false })
+      expect(plan.summary).toBe('Build commit a1b2c3d from main again on Vercel, for production.')
+      expect(plan.steps[0]).toContain('dpl_madeUp001')
       expect(plan.steps[0]).toContain('env:EXAMPLE_PROJECT_ID')
       expect(JSON.stringify(plan)).not.toContain(PROJECT_ID)
-      expect(plan.reversible).toBe(false)
+    })
+
+    it('needs a branch, and will not plan a build that is not ready or has no commit', async () => {
+      await expect(load(recordedFetch(standardRoutes()).fetch).plan('deploy')).rejects.toThrow(/branch to deploy is required/)
+      for (const name of ['deployments-error', 'deployments-building']) await expect(planned(standardRoutes(name))).rejects.toThrow(/not ready/)
+      await expect(planned(standardRoutes('deployments-none'))).rejects.toThrow(/no production deployment/)
+      const bare = { [`GET ${branchUrl}`]: { body: { deployments: [{ ...ready(), meta: { githubCommitRef: 'main' } }] } } }
+      await expect(planned(bare)).rejects.toThrow(/records no commit/)
     })
 
     it('does nothing as a dry run, the default', async () => {
-      const rec = recordedFetch(standardRoutes())
-      const p = load(rec.fetch)
-      const out = await p.apply('deploy', await p.plan('deploy'))
+      const { rec, p, plan } = await planned()
+      const before = rec.calls.length
+      const out = await p.apply('deploy', plan)
       expect(out.dryRun).toBe(true)
       expect(out.result).toBeUndefined()
-      expect(rec.calls).toEqual([])
+      expect(rec.calls).toHaveLength(before)
     })
 
-    it('builds the latest deployment again only when dryRun is false', async () => {
-      const rec = recordedFetch(standardRoutes())
-      const p = load(rec.fetch)
-      const out = await p.apply('deploy', await p.plan('deploy'), { dryRun: false })
+    it('builds the pinned deployment again only when dryRun is false', async () => {
+      const { rec, p, plan } = await planned()
+      const out = await p.apply('deploy', plan, { dryRun: false })
       expect(out.result).toMatchObject({ state: 'ok', value: { id: 'dpl_madeUp002', url: 'https://example-site-def456.example.app', state: 'QUEUED' } })
       expect(rec.writes()).toBe(1)
       const post = rec.calls.find((c) => c.url === redeployUrl)
       expect(JSON.parse(post?.init.body ?? '{}')).toEqual({ name: 'example-site', deploymentId: 'dpl_madeUp001', target: 'production' })
       expect(post?.init.headers.authorization).toBe(`Bearer ${TOKEN}`)
+      expect(post?.init.redirect).toBe('error')
     })
 
-    it('fails without a write when there is nothing to build again', async () => {
-      const rec = recordedFetch(standardRoutes('deployments-none'))
-      const p = load(rec.fetch)
-      const out = await p.apply('deploy', await p.plan('deploy'), { dryRun: false })
-      expect(out.result?.state).toBe('failed')
-      expect(rec.writes()).toBe(0)
+    it('leaves target out for a preview build, which is how Vercel asks for one', async () => {
+      const body = { deployments: [{ ...ready(), target: null }] }
+      const rec = recordedFetch({ ...standardRoutes(), [`GET ${latestUrl('preview', false, { branch: 'main' })}`]: { body } })
+      const p = load(rec.fetch, { ...settings, target: 'preview' })
+      const out = await p.apply('deploy', await p.plan('deploy', deployInput), { dryRun: false })
+      expect(out.result?.state).toBe('ok')
+      const post = rec.calls.find((c) => c.url === redeployUrl)
+      expect(JSON.parse(post?.init.body ?? '{}')).toEqual({ name: 'example-site', deploymentId: 'dpl_madeUp001' })
     })
 
-    it('reports a refused or unreachable write as not ok, and scrubs the token', async () => {
-      const refused = recordedFetch({ ...standardRoutes(), [`POST ${redeployUrl}`]: { status: 403 } })
-      const p = load(refused.fetch)
-      expect((await p.apply('deploy', await p.plan('deploy'), { dryRun: false })).result?.state).toBe('failed')
+    it('sends nothing when a newer deployment appeared, or the pinned one is no longer ready', async () => {
+      const newer = { ...ready(), uid: 'dpl_madeUp009', state: 'ERROR', created: ready().created + 60_000 }
+      for (const later of [[newer, ready()], [{ ...ready(), state: 'ERROR' }], [{ ...ready(), meta: { ...ready().meta, githubCommitSha: 'f'.repeat(40) } }], []]) {
+        const { out, rec } = await applyAfter(later)
+        expect(out.result?.state).toBe('failed')
+        expect(rec.writes()).toBe(0)
+      }
+    })
 
+    it('sends nothing for an edited plan', async () => {
+      const { rec, p, plan } = await planned()
+      const before = rec.calls.length
+      const edits = [
+        { ...plan, deploymentId: 'dpl_madeUp009' },
+        { ...plan, commit: 'f'.repeat(40) },
+        { ...plan, branch: 'dev' },
+        { ...plan, summary: 'Do something small.' },
+        { ...plan, steps: ['Look'] },
+        { ...plan, reversible: true },
+        { ...plan, deploymentId: undefined },
+      ]
+      for (const edited of edits) expect((await p.apply('deploy', edited, { dryRun: false })).result?.state).toBe('failed')
+      expect(rec.calls).toHaveLength(before)
+    })
+
+    it('is unknown for any failure once the request was sent', async () => {
+      const answers = [{ status: 403 }, { status: 500 }, { unreadable: true }, { status: 201, unreadable: true }, { body: { odd: true } }]
+      for (const answer of answers) {
+        const { rec, p, plan } = await planned({ ...standardRoutes(), [`POST ${redeployUrl}`]: answer })
+        const out = await p.apply('deploy', plan, { dryRun: false })
+        expect(out.result?.state, JSON.stringify(answer)).toBe('unknown')
+        expect(out.result?.reason).toContain('check Vercel before trying again')
+        expect(rec.writes()).toBe(1)
+      }
+    })
+
+    it('scrubs the token and project from a network error', async () => {
+      const { plan } = await planned()
       const leaky: FetchLike = async () => {
         throw new Error(`socket closed, header Bearer ${TOKEN}, project ${PROJECT_ID}`)
       }
-      const q = load(leaky)
-      const out = await q.apply('deploy', await q.plan('deploy'), { dryRun: false })
+      const out = await load(leaky).apply('deploy', plan, { dryRun: false })
       expect(out.result?.state).toBe('unknown')
       expect(JSON.stringify(out)).not.toContain(TOKEN)
       expect(JSON.stringify(out)).not.toContain(PROJECT_ID)
@@ -216,7 +338,7 @@ describe('vercel provider', () => {
 
   it('shows no secret value in any reading', async () => {
     const p = load(recordedFetch(standardRoutes()).fetch, { ...settings, teamId: 'env:EXAMPLE_TEAM_ID' })
-    const text = JSON.stringify([await p.read('status'), await p.read('lastDeploy'), await p.read('health', healthInput), await p.plan('deploy')])
+    const text = JSON.stringify([await p.read('status'), await p.read('lastDeploy'), await p.read('health', healthInput), await p.plan('deploy', deployInput)])
     for (const v of Object.values(env)) expect(text).not.toContain(v)
   })
 })

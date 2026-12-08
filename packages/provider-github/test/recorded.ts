@@ -9,6 +9,11 @@ export const API = 'https://api.github.com/repos/example-org/example-site'
 
 export const compareUrl = (base: string, head: string): string => `${API}/compare/${base}${'.'.repeat(3)}${head}`
 
+export const MAIN_SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+export const DEV_SHA = '0f1e2d3c4b5a69788796a5b4c3d2e1f001122334'
+
+export const runsUrl = (branch: string, sha: string, path = 'actions/runs'): string => `${API}/${path}?branch=${branch}&head_sha=${sha}&per_page=100`
+
 export interface Recorded {
   fetch: FetchLike
   calls: { url: string; headers: Record<string, string> }[]
@@ -42,8 +47,8 @@ export const standardRoutes = (ci = 'runs-success'): Parameters<typeof recordedF
   [`${API}/pulls?state=open&per_page=50`]: { body: fixture('pulls') },
   [compareUrl('dev', 'feature/pond')]: { body: { ahead_by: 3, behind_by: 0, status: 'ahead' } },
   [compareUrl('main', 'dev')]: { body: { ahead_by: 0, behind_by: 2, status: 'behind' } },
-  [`${API}/actions/runs?branch=main&per_page=1`]: { body: fixture(ci) },
-  [`${API}/actions/runs?branch=dev&per_page=1`]: { body: fixture('runs-failure') },
+  [runsUrl('main', MAIN_SHA)]: { body: fixture(ci) },
+  [runsUrl('dev', MAIN_SHA)]: { body: fixture(ci) },
 })
 
 export const failingFetch: FetchLike = async () => {

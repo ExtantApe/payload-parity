@@ -9,12 +9,12 @@ export const TOKEN = 'vcp_madeUpTokenValue1234567890'
 export const PROJECT_ID = 'prj_madeUpProjectId0001'
 export const TEAM_ID = 'team_madeUpTeamId0001'
 
-export const latestUrl = (target = 'production', team = false): string =>
-  `${API}/v6/deployments?projectId=${PROJECT_ID}&target=${target}&limit=1${team ? `&teamId=${TEAM_ID}` : ''}`
+export const latestUrl = (target = 'production', team = false, filter: { branch?: string; ready?: boolean } = {}): string =>
+  `${API}/v7/deployments?projectId=${PROJECT_ID}&target=${target}${filter.branch ? `&branch=${filter.branch}` : ''}${filter.ready ? '&state=READY' : ''}&limit=20${team ? `&teamId=${TEAM_ID}` : ''}`
 export const oneUrl = `${API}/v13/deployments/dpl_madeUp001`
 export const redeployUrl = `${API}/v13/deployments?forceNew=1`
 export const HEALTH_BASE = 'https://example-site.example.app'
-export const HEALTH = HEALTH_BASE
+export const HEALTH = `${HEALTH_BASE}/`
 
 type Route = { status?: number; body?: unknown; unreadable?: boolean }
 
@@ -50,6 +50,10 @@ export function recordedFetch(routes: Record<string, Route>): Recorded {
 export const standardRoutes = (latest = 'deployments-ready'): Record<string, Route> => ({
   [`GET ${latestUrl()}`]: { body: fixture(latest) },
   [`GET ${latestUrl('production', true)}`]: { body: fixture(latest) },
+  [`GET ${latestUrl('production', false, { ready: true })}`]: { body: fixture(latest) },
+  [`GET ${latestUrl('production', true, { ready: true })}`]: { body: fixture(latest) },
+  [`GET ${latestUrl('production', false, { branch: 'main' })}`]: { body: fixture(latest) },
+  [`GET ${latestUrl('production', true, { branch: 'main' })}`]: { body: fixture(latest) },
   [`GET ${oneUrl}`]: { body: fixture('deployment-one') },
   [`POST ${redeployUrl}`]: { body: fixture('redeploy-created') },
   [`GET ${HEALTH}`]: { body: 'ok' },
