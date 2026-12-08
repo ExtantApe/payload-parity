@@ -286,6 +286,8 @@ LOCAL.addSubnet('2001::', 32, 'ipv6')
 LOCAL.addSubnet('2002::', 16, 'ipv6')
 LOCAL.addSubnet('fc00::', 7, 'ipv6')
 LOCAL.addSubnet('fe80::', 10, 'ipv6')
+// fec0::/10 is the old site-local range. It is deprecated, but some networks still route it.
+LOCAL.addSubnet('fec0::', 10, 'ipv6')
 LOCAL.addSubnet('ff00::', 8, 'ipv6')
 
 const NOT_CHECKED = 'the health address points at this machine, its local link or a private network, which is not checked'

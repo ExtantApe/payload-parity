@@ -188,7 +188,7 @@ describe('vercel provider', () => {
       const refused = [
         'https://user:pass@example.com', 'https://user@example.com','ftp://example.app', 'not an address',
         'http://localhost', 'http://localhost.', 'http://api.localhost:3000', 'http://127.0.0.1', 'http://127.9.9.9', 'http://2130706433', 'http://0x7f.1', 'http://0.0.0.0',
-        'http://169.254.169.254', 'http://[::1]', 'http://[::]', 'http://[0:0:0:0:0:0:0:1]', 'http://[fe80::1]', 'http://[febf::1]',
+        'http://169.254.169.254', 'http://[::1]', 'http://[::]', 'http://[0:0:0:0:0:0:0:1]', 'http://[fe80::1]', 'http://[febf::1]', 'http://[fec0::1]', 'http://[feff::1]',
         'http://[::ffff:127.0.0.1]', 'http://[::ffff:169.254.169.254]', 'http://[::ffff:7f00:1]', 'http://[::127.0.0.1]', 'http://[64:ff9b::7f00:1]',
       ]
       for (const address of refused) {
