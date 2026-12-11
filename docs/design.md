@@ -91,6 +91,10 @@ The caller supplies `run`. It starts the command with no shell, uses the environ
 
 API requests have a time limit and refuse redirects.
 
+### Postgres
+
+The Postgres provider checks one environment's database through an injected driver. Its read-only `status` checks reachability, reads the server version and the session's transaction read-only setting, and reports latency. It never reads user data.
+
 ## State and screens
 
 Core builds one snapshot per site: environments in order, with version and commit, CI, last deploy, health, and changes waiting for the next environment, plus the release plan, the migrations (from the Payload provider, when the site sets `readMigrations: true`) and the versions table. The UI only renders snapshots, and does not show migrations yet.

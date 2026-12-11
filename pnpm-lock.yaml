@@ -63,6 +63,16 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)
 
+  packages/provider-postgres:
+    dependencies:
+      '@extantape/parity-provider-kit':
+        specifier: workspace:*
+        version: link:../provider-kit
+    devDependencies:
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)
+
   packages/provider-vercel:
     dependencies:
       '@extantape/parity-provider-kit':
