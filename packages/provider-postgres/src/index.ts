@@ -45,12 +45,13 @@ const settingsSchema: SettingsSchema<PostgresSettings> = {
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]'])
 const TLS_MODES = new Set(['require', 'verify-ca', 'verify-full'])
+const SERVER_VERSION = /^\d+(\.\d+)*(beta\d+|rc\d+|devel)?( \([\x20-\x7e]*\))?$/
 
 function connectionRefusal(url: URL): string | undefined {
-  if (!url.hostname) return 'The connection has no host.'
   // Some drivers let query parameters override the authority in the URL.
   const params = url.searchParams
-  if (params.has('host') || params.has('hostaddr')) return 'The connection string is invalid.'
+  if (params.has('host') || params.has('hostaddr') || params.has('service')) return 'The connection string is invalid.'
+  if (!url.hostname) return 'The connection has no host.'
   if (LOCAL.has(url.hostname.toLowerCase())) return undefined
 
   const modes = params.getAll('sslmode')
@@ -63,14 +64,20 @@ function connectionRefusal(url: URL): string | undefined {
 }
 
 function connectionSecrets(connection: string, url: URL): Set<string> {
-  const secrets = new Set([connection])
+  const secrets = new Set<string>()
+  const add = (part: string) => {
+    secrets.add(part)
+    secrets.add(part.toLowerCase())
+    secrets.add(part.toUpperCase())
+  }
+  add(connection)
   for (const part of [
     url.username, url.password, url.hostname, url.hostname.replace(/^\[|\]$/g, ''), url.pathname.slice(1),
     ...['user', 'password', 'database', 'dbname'].flatMap((key) => url.searchParams.getAll(key)),
   ]) {
-    secrets.add(part)
+    add(part)
     try {
-      secrets.add(decodeURIComponent(part))
+      add(decodeURIComponent(part))
     } catch {
       // Keep the encoded text even if it cannot be decoded.
     }
@@ -138,6 +145,9 @@ async function probe(connect: PgConnect, connection: string, timeoutMs: number):
 
 export function createPostgresProvider(options: PostgresOptions = {}): Provider<PostgresSettings> {
   const { connect, timeoutMs = 10_000 } = options
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
+    throw new RangeError('timeoutMs must be an integer from 1 to 2147483647.')
+
   return defineProvider<PostgresSettings>({
     name: 'postgres',
     kind: 'database',
@@ -154,7 +164,9 @@ export function createPostgresProvider(options: PostgresOptions = {}): Provider<
         }
 
         const refuse = (reason: string, secrets: Iterable<string> = [connection]) => unknown(redact(reason, secrets), ctx.now())
-        if (!/^postgres(?:ql)?:\/\//i.test(connection)) return refuse('The connection must use postgres:// or postgresql://.')
+        const authority = /^postgres(?:ql)?:\/\/([^/?#]*)/i.exec(connection)?.[1]
+        if (authority === undefined) return refuse('The connection must use postgres:// or postgresql://.')
+        if (/,|@[^@]*@/.test(authority)) return refuse('The connection string is invalid.')
         let url: URL
         try {
           url = new URL(connection)
@@ -168,9 +180,8 @@ export function createPostgresProvider(options: PostgresOptions = {}): Provider<
 
         try {
           const { version, latencyMs } = await probe(connect, connection, timeoutMs)
-          const trimmed = typeof version === 'string' ? version.trim() : ''
-          const serverVersion = redact(trimmed, secrets)
-          if (!serverVersion || trimmed.length > 40 || serverVersion.length > 40)
+          const serverVersion = typeof version === 'string' ? version.trim() : ''
+          if (serverVersion.length > 40 || !SERVER_VERSION.test(serverVersion) || secrets.has(serverVersion.toLowerCase()))
             return refuse('The database did not report a usable server version.', secrets)
           return ok({ reachable: true, serverVersion, latencyMs }, ctx.now())
         } catch (error) {

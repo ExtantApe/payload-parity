@@ -73,6 +73,10 @@ describe('postgres provider', () => {
     ['postgres://db.example.test/database', 'The connection does not require TLS.'],
     ['postgres://db.example.test/database?sslmode=prefer', 'The connection does not require TLS.'],
     ['postgres://localhost/database?host=db.example.test', 'The connection string is invalid.'],
+    ['postgres://user:pw@remote.example,x@localhost/db', 'The connection string is invalid.'],
+    ['postgres://u:p,w@localhost/db', 'The connection string is invalid.'],
+    ['postgres://u:p@localhost/db?service=other', 'The connection string is invalid.'],
+    ['postgres://a@b@localhost/db', 'The connection string is invalid.'],
   ])('refuses %s before connecting', async (connection, reason) => {
     const rec = recordedConnect()
     expect(await load(rec, connection).read('status')).toMatchObject({ state: 'unknown', reason })
@@ -134,18 +138,51 @@ describe('postgres provider', () => {
     for (const secret of [CONNECTION, USER, PASSWORD, HOST, DATABASE]) expect(JSON.stringify(r)).not.toContain(secret)
   })
 
-  it.each([undefined, '  ', 16, 'x'.repeat(41)])('answers unknown for an unusable server version (%s)', async (version) => {
+  it('redacts the host from a failure reason regardless of case', async () => {
+    const host = 'dAtAbAsE'
+    const connect = vi.fn<PgConnect>(async () => { throw new Error(host.toUpperCase()) })
+    const reading = await load({ connect }, `postgres://${host}/db?sslmode=require`).read('status')
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(reading).toMatchObject({ state: 'unknown', reason: 'The [secret] status could not be read.' })
+    expect(JSON.stringify(reading)).not.toMatch(/database/i)
+  })
+
+  it.each([
+    undefined, '  ', 16, '1'.repeat(41), '16.4\u001b[2J\u001b[31mX', 'line1\nline2', `16.4 ${PASSWORD}`,
+  ])('answers unknown for an unusable server version (%s)', async (version) => {
     const rec = recordedConnect(async (sql) => ({ rows: [{ server_version: sql === statements[1] ? version : '16.4' }] }))
     expect(await load(rec).read('status')).toMatchObject({ state: 'unknown', reason: 'The database did not report a usable server version.' })
     expect(rec.calls).toEqual(statements)
     expect(rec.end).toHaveBeenCalledTimes(1)
   })
 
-  it('scrubs connection details from the server version', async () => {
-    const rec = recordedConnect(async () => ({ rows: [{ server_version: `16.4 ${PASSWORD}` }] }))
-    const r = await load(rec).read('status')
-    expect(r).toMatchObject({ state: 'ok', value: { serverVersion: '16.4 [secret]' } })
-    expect(JSON.stringify(r)).not.toContain(PASSWORD)
+  it.each(['db.example.test', 'madeup_db', 'pw0rd', 'PW0RD'])('refuses a server version equal to a connection secret (%s)', async (version) => {
+    const rec = recordedConnect(async () => ({ rows: [{ server_version: version }] }))
+    const connection = 'postgres://Madeup_User:Pw0rd@DB.Example.test/Madeup_DB?sslmode=require'
+    expect(await load(rec, connection).read('status')).toMatchObject({
+      state: 'unknown', reason: 'The database did not report a usable server version.',
+    })
+  })
+
+  it.each(['16.4', '17.0 (Debian 17.0-1.pgdg120+1)', '18beta1', '15.12'])('returns the valid server version %s unchanged', async (version) => {
+    const rec = recordedConnect(async () => ({ rows: [{ server_version: version }] }))
+    expect(await load(rec, 'postgres://localhost/16').read('status')).toMatchObject({
+      state: 'ok', value: { serverVersion: version },
+    })
+  })
+
+  it('refuses a valid-looking version equal to a connection secret', async () => {
+    expect(await load(recordedConnect(), 'postgres://localhost/16.4').read('status')).toMatchObject({
+      state: 'unknown', reason: 'The database did not report a usable server version.',
+    })
+  })
+
+  it.each([0, -1, 1.5, 2_147_483_648, Infinity, NaN])('rejects timeoutMs %s at creation', (timeoutMs) => {
+    expect(() => createPostgresProvider({ timeoutMs })).toThrow('timeoutMs must be an integer from 1 to 2147483647.')
+  })
+
+  it.each([1, 2_147_483_647])('accepts timeoutMs %s at creation', (timeoutMs) => {
+    expect(() => createPostgresProvider({ timeoutMs })).not.toThrow()
   })
 
   it('answers unknown when the secret cannot be resolved', async () => {
