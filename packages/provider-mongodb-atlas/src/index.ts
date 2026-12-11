@@ -47,7 +47,40 @@ const API = 'https://cloud.mongodb.com/api/atlas/v2'
 const GROUP_ID = /^[0-9a-f]{24}$/
 const CLUSTER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
 const STATE = /^[A-Z_]{1,30}$/
-const MONGO_VERSION = /^\d+(\.\d+){1,2}$/
+const MONGO_VERSION = /^\d{1,4}(\.\d{1,4}){1,2}$/
+
+const reasons = {
+  settings: 'The Atlas settings secrets could not be read.',
+  group: 'The Atlas group ID is invalid.',
+  cluster: 'The Atlas cluster name is invalid.',
+  collision: 'The cluster name or id is too short to report safely.',
+  token: 'Atlas refused the token.',
+  missing: 'Atlas has no such cluster.',
+  throttled: 'Atlas asked us to slow down.',
+  answered: 'Atlas answered ',
+  unusable: 'Atlas did not report a usable cluster status.',
+  deleting: 'The Atlas cluster is deleting.',
+  paused: 'The Atlas cluster is paused.',
+  CREATING: 'The Atlas cluster is creating.',
+  UPDATING: 'The Atlas cluster is updating.',
+  REPAIRING: 'The Atlas cluster is repairing.',
+  unrecognized: 'Atlas reported an unrecognized cluster state.',
+  timeout: 'The Atlas request timed out.',
+  unreadable: 'The Atlas cluster status could not be read.',
+}
+
+const protectedText = [
+  ...Object.values(reasons),
+  'state', 'reason', 'value', 'readAt', 'paused', 'mongoVersion',
+  'ok', 'check', 'failed', 'unknown',
+  'IDLE', 'CREATING', 'UPDATING', 'REPAIRING', 'DELETING',
+  ...'0123456789-:.TZ',
+  'dev',
+].map((text) => text.toLowerCase())
+
+class StatusRead {
+  collision?: Reading<never>
+}
 
 const settingsSchema: SettingsSchema<AtlasSettings> = {
   parse(input) {
@@ -60,10 +93,10 @@ const settingsSchema: SettingsSchema<AtlasSettings> = {
 }
 
 function refusal(status: number): string {
-  if (status === 401 || status === 403) return 'Atlas refused the token.'
-  if (status === 404) return 'Atlas has no such cluster.'
-  if (status === 429) return 'Atlas asked us to slow down.'
-  return `Atlas answered ${status}.`
+  if (status === 401 || status === 403) return reasons.token
+  if (status === 404) return reasons.missing
+  if (status === 429) return reasons.throttled
+  return `${reasons.answered}${status}.`
 }
 
 function toStatus(body: unknown): AtlasStatus | undefined {
@@ -79,12 +112,12 @@ export function createMongoDbAtlasProvider(options: AtlasOptions = {}): Provider
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init))
   const timeoutMs = options.timeoutMs ?? 30_000
 
-  return defineProvider<AtlasSettings>({
+  const provider = defineProvider<AtlasSettings>({
     name: 'mongodb-atlas',
     kind: 'database',
     settings: settingsSchema,
     can: {
-      async status(ctx): Promise<Reading<AtlasStatus>> {
+      async status(ctx, input: unknown): Promise<Reading<AtlasStatus>> {
         const secrets: string[] = []
         const resolve = async (ref: SecretRef): Promise<string> => {
           const value = await ctx.secrets.resolve(ref)
@@ -102,14 +135,27 @@ export function createMongoDbAtlasProvider(options: AtlasOptions = {}): Provider
           clusterName = await resolve(ctx.settings.clusterName)
           token = await resolve(ctx.settings.token)
         } catch {
-          return refuse('The Atlas settings secrets could not be read.')
+          return refuse(reasons.settings)
         }
-        if (!GROUP_ID.test(groupId)) return refuse('The Atlas group ID is invalid.')
-        if (!CLUSTER_NAME.test(clusterName)) return refuse('The Atlas cluster name is invalid.')
+        if (secrets.map((secret) => secret.toLowerCase()).some((secret) => protectedText.some((text) => text.includes(secret)))) {
+          const reading = unknown(reasons.collision, ctx.now())
+          if (input instanceof StatusRead) input.collision = reading
+          return reading
+        }
+        if (!GROUP_ID.test(groupId)) return refuse(reasons.group)
+        if (!CLUSTER_NAME.test(clusterName)) return refuse(reasons.cluster)
+        if (/[\r\n]/.test(token)) return refuse(reasons.unreadable)
 
-        let signal: AbortSignal | undefined
-        try {
-          signal = AbortSignal.timeout(timeoutMs)
+        const controller = new AbortController()
+        const { signal } = controller
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort()
+            reject(signal.reason)
+          }, timeoutMs)
+        })
+        const read = async (): Promise<Reading<AtlasStatus>> => {
           const response = await fetch(`${API}/groups/${groupId}/clusters/${clusterName}`, {
             method: 'GET',
             headers: { Authorization: `Bearer ${token}`, Accept: ATLAS_ACCEPT },
@@ -120,11 +166,11 @@ export function createMongoDbAtlasProvider(options: AtlasOptions = {}): Provider
           if (!response.ok) return refuse(refusal(response.status))
           const value = toStatus(await response.json())
           signal.throwIfAborted()
-          if (!value) return refuse('Atlas did not report a usable cluster status.')
-          if (value.state === 'DELETING') return failed(safe('The Atlas cluster is deleting.'), ctx.now())
+          if (!value) return refuse(reasons.unusable)
+          if (value.state === 'DELETING') return failed(safe(reasons.deleting), ctx.now())
           if (safe(value.state) !== value.state || safe(value.mongoVersion) !== value.mongoVersion)
-            return refuse('Atlas did not report a usable cluster status.')
-          if (value.paused) return check(safe('The Atlas cluster is paused.'), value, ctx.now())
+            return refuse(reasons.unusable)
+          if (value.paused) return check(safe(reasons.paused), value, ctx.now())
 
           switch (value.state) {
             case 'IDLE':
@@ -132,14 +178,36 @@ export function createMongoDbAtlasProvider(options: AtlasOptions = {}): Provider
             case 'CREATING':
             case 'UPDATING':
             case 'REPAIRING':
-              return check(safe(`The Atlas cluster is ${value.state.toLowerCase()}.`), value, ctx.now())
+              return check(safe(reasons[value.state]), value, ctx.now())
             default:
-              return refuse('Atlas reported an unrecognized cluster state.')
+              return refuse(reasons.unrecognized)
           }
+        }
+        try {
+          return await Promise.race([read(), deadline])
         } catch {
-          return refuse(signal?.aborted ? 'The Atlas request timed out.' : 'The Atlas cluster status could not be read.')
+          return refuse(signal.aborted ? reasons.timeout : reasons.unreadable)
+        } finally {
+          clearTimeout(timer)
         }
       },
     },
   })
+
+  return {
+    ...provider,
+    load(rawSettings, sources) {
+      const loaded = provider.load(rawSettings, sources)
+      return {
+        ...loaded,
+        async read(capability, input) {
+          if (capability !== 'status') return loaded.read(capability, input)
+          const request = new StatusRead()
+          const reading = await loaded.read(capability, request)
+          // The kit can scrub even the keys and timestamp of this fixed refusal.
+          return request.collision ?? reading
+        },
+      }
+    },
+  }
 }
