@@ -28,8 +28,15 @@ Each provider package depends only on `provider-kit`. Core never imports a provi
 import { defineConfig } from '@extantape/parity-core'
 import { github } from '@extantape/parity-provider-github'
 import { vercel } from '@extantape/parity-provider-vercel'
-import { mongodbAtlas } from '@extantape/parity-provider-mongodb-atlas'
+import { createMongoDbAtlasProvider } from '@extantape/parity-provider-mongodb-atlas'
 import { payloadCli } from '@extantape/parity-provider-payload-cli'
+
+const atlas = createMongoDbAtlasProvider()
+const atlasDb = (env: string) => atlas.load({
+  groupId: `env:${env}_ATLAS_GROUP`,
+  clusterName: `env:${env}_ATLAS_CLUSTER`,
+  token: `env:${env}_ATLAS_TOKEN`,
+})
 
 export default defineConfig({
   branding: { name: 'Example', logo: './brand/logo.svg', colors: { primary: '#2f6f5e' } },
@@ -40,9 +47,9 @@ export default defineConfig({
     source: github({ repo: 'org/example' }),
     payload: payloadCli({ cwd: '.' }),   // settings below
     environments: [
-      { name: 'dev',  branch: 'dev',  host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:DEV_DB' }),  health: { url: 'env:DEV_URL' } },
-      { name: 'test', branch: 'test', host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:TEST_DB' }) },
-      { name: 'prod', branch: 'prod', host: vercel({ project: 'example' }), db: mongodbAtlas({ secret: 'env:PROD_DB' }) },
+      { name: 'dev',  branch: 'dev',  host: vercel({ project: 'example' }), db: atlasDb('DEV'), health: { url: 'env:DEV_URL' } },
+      { name: 'test', branch: 'test', host: vercel({ project: 'example' }), db: atlasDb('TEST') },
+      { name: 'prod', branch: 'prod', host: vercel({ project: 'example' }), db: atlasDb('PROD') },
     ],
     tenants: { from: 'local:tenants.json' }, // optional; slugs and health paths, domains stay local
   }],
@@ -94,6 +101,10 @@ API requests have a time limit and refuse redirects.
 ### Postgres
 
 The Postgres provider checks one environment's database through an injected driver. Its read-only `status` checks reachability, reads the server version and the session's transaction read-only setting, and reports latency. It never reads user data.
+
+### MongoDB Atlas
+
+`createMongoDbAtlasProvider(options)` loads `groupId`, `clusterName` and `token` as secret references. Each `status` read resolves them and uses the service account's OAuth bearer token to query one cluster through the Atlas Admin API. The reading reports the cluster state, whether it is paused and its MongoDB version when available. The provider uses a 30-second timeout by default, refuses redirects, and never connects to the database or reads documents.
 
 ## State and screens
 
