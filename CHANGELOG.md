@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a DigitalOcean App Platform host provider with deployment status, HTTPS health checks and plan-first redeploys.
+
 - Added a read-only MongoDB Atlas provider that reads one cluster's state, pause status and MongoDB version through the Atlas Admin API.
 - Added a read-only Postgres provider that checks reachability, server version and latency through an injected driver without reading user data.
 - Added the pnpm workspace: Node 22 or later, ESM, strict TypeScript, Vitest and ESLint, with one `lint`, `typecheck`, `test` and `build` script at the root.
