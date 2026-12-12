@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { setImmediate } from 'node:timers/promises'
+import { describe, expect, it, vi } from 'vitest'
 import { runProviderContract } from '@extantape/parity-provider-kit/contract'
 import { createDigitalOceanProvider, type DigitalOceanOptions } from '../src/index.js'
 import { failingFetch, fixture, publicLookup, recordedFetch } from './recorded.js'
@@ -22,7 +23,7 @@ const routes = () => ({
 })
 const withDeployment = (fields: Record<string, unknown>) => {
   const { deployments } = fixture('deployments') as { deployments: Record<string, unknown>[] }
-  return { [latest]: { body: { deployments: [{ ...deployments[0], ...fields }] } } }
+  return { ...routes(), [latest]: { body: { deployments: [{ ...deployments[0], ...fields }] } } }
 }
 
 let recorded = recordedFetch(routes())
@@ -39,10 +40,14 @@ runProviderContract({
 
 describe('digitalocean provider', () => {
   it('offers the Vercel host capabilities and core value shapes', async () => {
-    const p = load(recordedFetch(routes()))
+    const rec = recordedFetch(routes())
+    const p = load(rec)
     expect(p.kind).toBe('host')
     expect(p.capabilities().sort()).toEqual(['deploy', 'health', 'lastDeploy', 'status'])
-    expect((await p.read('status', { branch: 'dev' })).value).toEqual({ commit: 'a1b2c3d4' })
+    expect(await p.read('status', { branch: 'dev' })).toMatchObject({
+      state: 'unknown', reason: 'This provider reads the whole app and takes no input.',
+    })
+    expect(rec.calls).toEqual([])
     expect((await p.read('lastDeploy')).value).toEqual({
       at: '2026-01-15T09:30:00.000Z', state: 'active', id: 'b77d7425-141e-42a9-b4f0-67aaef891d57',
     })
@@ -98,24 +103,24 @@ describe('digitalocean provider', () => {
     expect(rec.calls).toEqual([])
   })
 
-  it.each(['DigitalOcean', 'in progress', 'summary', 'https', '29', 'state'])('refuses fixed-text collision %j', async (DEV_DO_TOKEN) => {
+  it.each(['DigitalOcean', 'progress', 'summary', 'https', '29', 'state'])('refuses fixed-text collision %j', async (DEV_DO_TOKEN) => {
     const rec = recordedFetch(routes())
     const p = load(rec, { DEV_DO_TOKEN })
     const reason = 'The app id or token is too short to report safely.'
     expect(await p.read('status')).toMatchObject({ state: 'unknown', reason })
     await expect(p.plan('deploy')).rejects.toThrow(reason)
-    const plan = await load(rec).plan('deploy')
+    const plan = await load(recordedFetch(routes())).plan('deploy')
     expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({ state: 'failed', reason })
     expect(rec.calls).toEqual([])
   })
 
   it('redacts a token that appears in the collision refusal itself', async () => {
     const rec = recordedFetch(routes())
-    const p = load(rec, { DEV_DO_TOKEN: 'too short' })
-    const reason = 'The app id or token is [secret] to report safely.'
+    const p = load(rec, { DEV_DO_TOKEN: 'short' })
+    const reason = 'The app id or token is too [secret] to report safely.'
     expect(await p.read('status')).toMatchObject({ state: 'unknown', reason })
     await expect(p.plan('deploy')).rejects.toThrow(reason)
-    const plan = await load(rec).plan('deploy')
+    const plan = await load(recordedFetch(routes())).plan('deploy')
     expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({ state: 'failed', reason })
     expect(rec.calls).toEqual([])
   })
@@ -123,7 +128,8 @@ describe('digitalocean provider', () => {
   it('keeps secrets out of API data, fetch errors and plans', async () => {
     const token = 'bcd1234'
     const p = load(recordedFetch(withDeployment({ id: APP, services: [{ source_commit_hash: token }], cause: TOKEN })), { DEV_DO_TOKEN: token })
-    const output = JSON.stringify([await p.read('status'), await p.read('lastDeploy'), await p.plan('deploy')])
+    const planError = await p.plan('deploy').catch((error: Error) => error.message)
+    const output = JSON.stringify([await p.read('status'), await p.read('lastDeploy'), planError])
     for (const secret of [APP, TOKEN, token]) expect(output).not.toContain(secret)
     const r = await load({ fetch: async () => { throw new Error(`PRIVATE ${TOKEN} ${APP}`) } }).read('status')
     expect(r.state).toBe('unknown')
@@ -147,7 +153,12 @@ describe('digitalocean provider', () => {
   it('checks the App Platform live URL without credentials and adds a health path', async () => {
     const url = health + 'api/health'
     const rec = recordedFetch({ ...routes(), [`GET ${url}`]: {} })
-    expect(await load(rec).read('health', { url: 'env:IGNORED', path: '/api/health' })).toMatchObject({
+    const p = load(rec)
+    expect(await p.read('health', { url: 'env:IGNORED', path: '/api/health' })).toMatchObject({
+      state: 'unknown', reason: 'This provider reads the whole app and takes no input.',
+    })
+    expect(rec.calls).toEqual([])
+    expect(await p.read('health', { path: '/api/health' })).toMatchObject({
       state: 'ok', value: { up: true, statusCode: 200, ms: expect.any(Number) },
     })
     expect(rec.calls[1]).toEqual({ url, init: { method: 'GET', headers: {}, redirect: 'manual', signal: expect.any(AbortSignal) } })
@@ -191,31 +202,144 @@ describe('digitalocean provider', () => {
     expect(rec.calls[1]?.init.redirect).toBe('manual')
   })
 
-  it('plans and dry-runs offline, then sends exactly one force build', async () => {
+  it.each([
+    ['DEPLOYING', 'A deployment is in progress.'],
+    ['ERROR', 'The latest deployment failed; the previous one is still live.'],
+  ])('shows the live deployment when latest is %s', async (phase, reason) => {
+    const rec = recordedFetch({ ...withDeployment({ phase }), [app]: { body: fixture('app-active') } })
+    expect(await load(rec).read('status')).toMatchObject({
+      state: 'check', reason, value: { commit: '1234567a', at: '2026-01-14T09:30:00.000Z' },
+    })
+  })
+
+  it.each(['services', 'static_sites', 'workers'])('finds the first commit in %s', async (component) => {
+    const rec = recordedFetch(withDeployment({
+      services: [{}], [component]: [{}, { source_commit_hash: 'abcdef0' }],
+    }))
+    expect(await load(rec).read('status')).toMatchObject({
+      state: 'ok', value: { commit: 'abcdef0', at: '2026-01-15T09:30:00.000Z' },
+    })
+  })
+
+  it('rejects a health path over 2048 characters before any lookup or request', async () => {
+    const rec = recordedFetch(routes())
+    const lookup = vi.fn(publicLookup)
+    expect((await load({ ...rec, lookup }).read('health', { path: '/' + 'a'.repeat(2048) })).state).toBe('unknown')
+    expect(rec.calls).toEqual([])
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it.each(['lookup', 'fetch'])('bounds a hanging health %s and handles a late rejection', async (stage) => {
+    const rec = recordedFetch(routes())
+    let rejectLate!: (error: Error) => void
+    const hanging = new Promise<never>((_, reject) => { rejectLate = reject })
+    const lookup = vi.fn(stage === 'lookup' ? () => hanging : publicLookup)
+    const healthFetch = vi.fn(() => hanging)
+    const p = load({
+      lookup, timeoutMs: 20,
+      fetch: (url, init) => url === health ? healthFetch() : rec.fetch(url, init),
+    })
+    expect(await p.read('health')).toMatchObject({ state: 'unknown', reason: 'The health check timed out.' })
+    expect(lookup).toHaveBeenCalledOnce()
+    expect(healthFetch).toHaveBeenCalledTimes(stage === 'fetch' ? 1 : 0)
+    rejectLate(new Error('late failure'))
+    await setImmediate()
+  })
+
+  it('pins the reviewed deployment, dry-runs offline, and sends exactly one force build', async () => {
     const rec = recordedFetch(routes())
     const p = load(rec)
     const plan = await p.plan('deploy')
-    expect(plan.summary).toBe('Redeploy the latest source of app named by env:DEV_DO_APP.')
+    const pin = {
+      deploymentId: 'b77d7425-141e-42a9-b4f0-67aaef891d57', commit: 'a1b2c3d4', phase: 'ACTIVE',
+    }
+    expect(plan).toMatchObject({ ...pin, appFingerprint: expect.stringMatching(/^[0-9a-f]{12}$/) })
+    for (const value of [...Object.values(pin), Reflect.get(plan, 'appFingerprint')]) {
+      expect(plan.steps.join(' ')).toContain(value)
+    }
+    expect(JSON.stringify(plan)).not.toContain(APP)
+    const gets = [[appUrl, 'GET', 'error'], [deployUrl + '?per_page=1', 'GET', 'error']]
+    const calls = () => rec.calls.map(({ url, init }) => [url, init.method, init.redirect])
+    expect(calls()).toEqual(gets)
     expect(await p.apply('deploy', plan)).toEqual({ dryRun: true, plan })
-    expect(rec.calls).toEqual([])
+    expect(calls()).toEqual(gets)
     expect((await p.apply('deploy', plan, { dryRun: false })).result?.state).toBe('ok')
-    expect(rec.calls).toEqual([{
-      url: deployUrl,
-      init: {
-        method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
-        body: '{"force_build":true}', redirect: 'error', signal: expect.any(AbortSignal),
-      },
-    }])
+    expect(calls()).toEqual([...gets, ...gets, [deployUrl, 'POST', 'error']])
+    expect(rec.calls[4]?.init).toMatchObject({
+      headers: { Authorization: 'Bearer ' + TOKEN, 'content-type': 'application/json' },
+      body: '{"force_build":true}',
+    })
   })
 
-  it('refuses edited plans and reports uncertainty after an unreadable POST response', async () => {
-    const rec = recordedFetch({ [`POST ${deployUrl}`]: { unreadable: true } })
-    const p = load(rec)
+  it.each<[string, string]>([
+    ['hand-written', 'The deploy plan could not be verified.'],
+    ['edited', 'The deploy plan could not be verified.'],
+    ['foreign app', 'The app has changed since planning.'],
+    ['stale', 'The latest deployment has changed since planning.'],
+    ...['PENDING_BUILD', 'BUILDING', 'PENDING_DEPLOY', 'DEPLOYING'].map<[string, string]>(
+      (phase) => [phase, 'The latest deployment is still in progress.'],
+    ),
+  ])('refuses %s without a POST', async (scenario, reason) => {
+    const answers = routes()
+    const rec = recordedFetch(answers)
+    const provider = createDigitalOceanProvider(rec)
+    const currentEnv = { ...env }
+    const p = provider.load(settings, { env: currentEnv })
     const plan = await p.plan('deploy')
-    expect((await p.apply('deploy', { ...plan, summary: 'Edited' }, { dryRun: false })).result?.state).toBe('failed')
-    expect(rec.calls).toEqual([])
-    expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({
-      state: 'unknown', reason: expect.stringContaining('check DigitalOcean before trying again'),
+    if (scenario === 'hand-written') {
+      Reflect.deleteProperty(plan, 'proof')
+    } else if (scenario === 'edited') {
+      plan.summary = 'Edited'
+    } else if (scenario === 'foreign app') {
+      currentEnv.DEV_DO_APP = 'a25fbc16-14e1-43ed-b86b-1fc833bcd4c6'
+      Object.assign(answers, {
+        [app.replace(APP, currentEnv.DEV_DO_APP)]: answers[app],
+        [latest.replace(APP, currentEnv.DEV_DO_APP)]: answers[latest],
+      })
+    } else if (scenario === 'stale') {
+      Object.assign(answers, withDeployment({ id: 'b77d7425-141e-42a9-b4f0-67aaef891d58' }))
+    } else {
+      Object.assign(answers, withDeployment({ phase: scenario }))
+    }
+    expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({ state: 'failed', reason })
+    expect(rec.writes()).toBe(0)
+  })
+
+  it.each(['\0', '\u2028'])('refuses a token with invalid character %j before fetching', async (character) => {
+    const rec = recordedFetch(routes())
+    const plan = await load(rec).plan('deploy')
+    const invalid = load(rec, { DEV_DO_TOKEN: TOKEN + character })
+    rec.calls.length = 0
+    expect((await invalid.apply('deploy', plan, { dryRun: false })).result).toMatchObject({
+      state: 'failed', reason: 'The DigitalOcean answer could not be read.',
     })
+    expect(rec.calls).toEqual([])
+  })
+
+  it.each(['response', 'rejection', 'sync throw', 'timeout'])('reports a POST as sent only after fetch settles (%s)', async (outcome) => {
+    const rec = recordedFetch({ ...routes(), ['POST ' + deployUrl]: { unreadable: true } })
+    let rejectLate = (_error: Error) => {}
+    const p = load({
+      timeoutMs: 20,
+      fetch: (url, init) => {
+        if (init.method === 'GET' || outcome === 'response') return rec.fetch(url, init)
+        if (outcome === 'sync throw') throw new Error('Request could not be constructed')
+        if (outcome === 'rejection') return Promise.reject(new Error('Network failure'))
+        return new Promise((_, reject) => { rejectLate = reject })
+      },
+    })
+    const plan = await p.plan('deploy')
+    const { result } = await p.apply('deploy', plan, { dryRun: false })
+    if (outcome === 'timeout') {
+      expect(result?.reason).toBe('The DigitalOcean request timed out.')
+      rejectLate(new Error('late network failure'))
+      await setImmediate()
+    } else if (outcome === 'sync throw') {
+      expect(result).toMatchObject({ state: 'failed', reason: 'DigitalOcean could not be reached.' })
+    } else {
+      expect(result).toMatchObject({
+        state: 'unknown', reason: expect.stringContaining('The deploy request was sent'),
+      })
+    }
   })
 })
