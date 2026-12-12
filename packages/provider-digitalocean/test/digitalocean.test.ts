@@ -98,10 +98,21 @@ describe('digitalocean provider', () => {
     expect(rec.calls).toEqual([])
   })
 
-  it.each(['DigitalOcean', 'in progress', 'summary', 'https', '29'])('refuses fixed-text collision %j', async (DEV_DO_TOKEN) => {
+  it.each(['DigitalOcean', 'in progress', 'summary', 'https', '29', 'state'])('refuses fixed-text collision %j', async (DEV_DO_TOKEN) => {
     const rec = recordedFetch(routes())
     const p = load(rec, { DEV_DO_TOKEN })
     const reason = 'The app id or token is too short to report safely.'
+    expect(await p.read('status')).toMatchObject({ state: 'unknown', reason })
+    await expect(p.plan('deploy')).rejects.toThrow(reason)
+    const plan = await load(rec).plan('deploy')
+    expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({ state: 'failed', reason })
+    expect(rec.calls).toEqual([])
+  })
+
+  it('redacts a token that appears in the collision refusal itself', async () => {
+    const rec = recordedFetch(routes())
+    const p = load(rec, { DEV_DO_TOKEN: 'too short' })
+    const reason = 'The app id or token is [secret] to report safely.'
     expect(await p.read('status')).toMatchObject({ state: 'unknown', reason })
     await expect(p.plan('deploy')).rejects.toThrow(reason)
     const plan = await load(rec).plan('deploy')

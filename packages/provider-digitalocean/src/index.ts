@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import {
-  check, defineProvider, failed, isPlan, isSecretRef, ok, ProviderCallError, unknown,
+  check, defineProvider, failed, isSecretRef, ok, unknown,
   type CallContext, type Plan, type Provider, type Reading, type SecretRef, type SettingsSchema,
 } from '@extantape/parity-provider-kit'
 
@@ -87,15 +87,6 @@ const phases = {
 
 class Explained extends Error {}
 class Collision extends Explained {}
-class Call {
-  collision?: Reading
-  readonly input: unknown
-
-  constructor(input: unknown) {
-    this.input = input
-  }
-}
-const applyCall = Symbol('applyCall')
 
 const settingsSchema: SettingsSchema<DigitalOceanSettings> = {
   parse(input) {
@@ -310,13 +301,6 @@ function deployPlan(settings: DigitalOceanSettings): Plan {
   }
 }
 
-function reportError(ctx: Context, error: unknown, fallback: string, call?: Call, write = false): Reading {
-  const reading = (write ? failed : unknown)(reason(error, fallback), ctx.now())
-  // The kit can scrub the fixed collision refusal, including its keys.
-  if (call && error instanceof Collision) call.collision = reading
-  return reading
-}
-
 export function createDigitalOceanProvider(options: DigitalOceanOptions = {}): Provider<DigitalOceanSettings> {
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init))
   const lookup: LookupLike = options.lookup ?? ((hostname) => dnsLookup(hostname, { all: true }))
@@ -346,17 +330,18 @@ export function createDigitalOceanProvider(options: DigitalOceanOptions = {}): P
       }
     })
 
-  const readDeployment = (capability: 'status' | 'lastDeploy') => async (ctx: Context, input: unknown) => {
+  const readDeployment = (capability: 'status' | 'lastDeploy') => async (ctx: Context) => {
     try {
       const s = await resolveAll(ctx)
       const body = await request(s, `${appPath(s)}/deployments?per_page=1`, 'GET')
       return deploymentReading(body, s, capability, ctx.now())
     } catch (error) {
-      return reportError(ctx, error, reasons.shape, input instanceof Call ? input : undefined)
+      if (error instanceof Collision) throw error
+      return unknown(reason(error, reasons.shape), ctx.now())
     }
   }
 
-  const provider = defineProvider<DigitalOceanSettings>({
+  return defineProvider<DigitalOceanSettings>({
     name: 'digitalocean',
     kind: 'host',
     settings: settingsSchema,
@@ -365,10 +350,9 @@ export function createDigitalOceanProvider(options: DigitalOceanOptions = {}): P
       lastDeploy: readDeployment('lastDeploy'),
 
       async health(ctx, input: unknown): Promise<Reading> {
-        const call = input instanceof Call ? input : undefined
         try {
           const s = await resolveAll(ctx)
-          const path = record(call ? call.input : input).path ?? ''
+          const path = record(input).path ?? ''
           if (typeof path !== 'string' || !isPlainPath(path)) throw new Explained(reasons.path)
           const body = await request(s, appPath(s), 'GET')
           const base = record(record(body)[fields.app])[fields.liveUrl]
@@ -394,24 +378,20 @@ export function createDigitalOceanProvider(options: DigitalOceanOptions = {}): P
           const redirected = status >= 300 && status < 400
           return failed(`${reasons.healthAnswer} ${status}${redirected ? reasons.healthRedirect : ''}`, ctx.now())
         } catch (error) {
-          return reportError(ctx, error, reasons.healthUnavailable, call)
+          if (error instanceof Collision) throw error
+          return unknown(reason(error, reasons.healthUnavailable), ctx.now())
         }
       },
 
       deploy: {
-        async plan(ctx, input): Promise<Plan> {
-          try {
-            const s = await resolveAll(ctx)
-            const plan = deployPlan(ctx.settings)
-            if (containsSecret(plan.summary, s.secrets)) throw new Collision(reasons.collision)
-            return plan
-          } catch (error) {
-            if (input instanceof Call && error instanceof Collision) input.collision = failed(reasons.collision, ctx.now())
-            throw error
-          }
+        async plan(ctx: Context): Promise<Plan> {
+          const s = await resolveAll(ctx)
+          const plan = deployPlan(ctx.settings)
+          if (containsSecret(plan.summary, s.secrets)) throw new Collision(reasons.collision)
+          return plan
         },
 
-        async apply(ctx, plan: Plan & { [applyCall]?: Call }): Promise<Reading> {
+        async apply(ctx: Context, plan: Plan): Promise<Reading> {
           let sent = false
           try {
             const s = await resolveAll(ctx)
@@ -430,41 +410,12 @@ export function createDigitalOceanProvider(options: DigitalOceanOptions = {}): P
             return ok({ ...(containsSecret(id, s.secrets) ? {} : { id }), state: phase }, ctx.now())
           } catch (error) {
             if (sent) return unknown(`${reason(error, reasons.unreadable)} ${reasons.sent}`, ctx.now())
-            return reportError(ctx, error, reasons.unreadable, plan[applyCall], true)
+            if (error instanceof Collision) throw error
+            return failed(reason(error, reasons.unreadable), ctx.now())
           }
         },
       },
     },
   })
 
-  return {
-    ...provider,
-    load(rawSettings, sources) {
-      const loaded = provider.load(rawSettings, sources)
-      return {
-        ...loaded,
-        async read(capability, input) {
-          const call = new Call(input)
-          const reading = await loaded.read(capability, call)
-          return call.collision ?? reading
-        },
-        async plan(capability, input) {
-          const call = new Call(input)
-          try {
-            return await loaded.plan(capability, call)
-          } catch (error) {
-            if (call.collision) throw new ProviderCallError(provider.name, capability, reasons.collision)
-            throw error
-          }
-        },
-        async apply(capability, plan, options) {
-          if (capability !== 'deploy' || options?.dryRun !== false || !isPlan(plan))
-            return loaded.apply(capability, plan, options)
-          const call = new Call(undefined)
-          const result = await loaded.apply(capability, { ...plan, [applyCall]: call }, options)
-          return call.collision ? { ...result, result: call.collision } : result
-        },
-      }
-    },
-  }
 }
