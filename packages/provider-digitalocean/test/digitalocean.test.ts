@@ -318,7 +318,7 @@ describe('digitalocean provider', () => {
 
   it.each(['response', 'rejection', 'sync throw', 'timeout'])('reports a POST as sent only after fetch settles (%s)', async (outcome) => {
     const rec = recordedFetch({ ...routes(), ['POST ' + deployUrl]: { unreadable: true } })
-    let rejectLate = (_error: Error) => {}
+    let rejectLate: (error: Error) => void = () => {}
     const p = load({
       timeoutMs: 20,
       fetch: (url, init) => {
