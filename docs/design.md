@@ -98,6 +98,12 @@ The caller supplies `run`. It starts the command with no shell, uses the environ
 
 API requests have a time limit and refuse redirects.
 
+### DigitalOcean App Platform
+
+`createDigitalOceanProvider(options)` loads `appId` and `token` as secret references for one app in one environment. The app's source configuration determines the branch. `status` and `lastDeploy` read the latest deployment's commit, phase and creation time. `health` uses the app's HTTPS live URL and the configured health path. It uses the Vercel address and DNS refusal rules, sends no bearer token and follows no redirect. Core invokes environment and tenant health checks when the environment has health configured.
+
+`deploy` plans and dry-runs offline. Apply validates the plan and asks DigitalOcean to force a build of the app's latest source at apply time. The App Platform request takes no pinned commit. API calls refuse redirects and have a 30-second default deadline.
+
 ### Postgres
 
 The Postgres provider checks one environment's database through an injected driver. Its read-only `status` checks reachability, reads the server version and the session's transaction read-only setting, and reports latency. It never reads user data.
