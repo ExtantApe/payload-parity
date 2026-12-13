@@ -1,5 +1,5 @@
 export { defineProvider, createCallContext, isWriteCapability } from './define.js'
 export { ProviderCallError, ProviderDefinitionError, ProviderSettingsError, SecretError } from './errors.js'
 export { check, failed, isPlan, isReading, ok, planProblems, readingProblems, unknown } from './reading.js'
-export { createSecretAccess, isSecretRef, parseSecretRef, redact, redactDeep } from './secrets.js'
+export { createSecretAccess, isSecretRef, parseSecretRef, redact, redactDeep, secretRedactionValues, withSecretResolveListener } from './secrets.js'
 export * from './types.js'

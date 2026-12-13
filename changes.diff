@@ -1,0 +1,498 @@
+diff --git a/README.md b/README.md
+index a279cef..9c9caf0 100644
+--- a/README.md
++++ b/README.md
+@@ -13,6 +13,10 @@ Two limits to know about:
+ - **Migrations are read only when asked.** A site with a Payload provider shows its migrations only when it sets `readMigrations: true`. Reading them runs `payload migrate:status`, which starts Payload against that site's database on every refresh, and a database adapter may create indexes or change the schema as it connects. The provider sets `PAYLOAD_DROP_DATABASE=false` for that command and leaves `NODE_ENV` to the provider's `env` setting. Turn it on only for a database where that is acceptable.
+ - **Health checks stay off private addresses.** The Vercel provider's `health` refuses this machine, link-local addresses and private networks, and looks a host name up first to check what it resolves to. The request looks the name up a second time by itself, so a name server that changes its answer in between is not caught.
+ 
++## Server
++
++A reverse proxy that serves HTTPS and requires sign-in through an identity provider is the only supported way to expose `parity-server`. To bind outside loopback, enable `networkHosting` and set `--allowed-host` and `--public-origin` to match the proxy's public HTTPS origin.
++
+ ## Build
+ 
+ You need Node 22 or later and pnpm 11. The pnpm version is pinned in `package.json`, so Corepack picks it up.
+diff --git a/apps/server/src/index.ts b/apps/server/src/index.ts
+index 71f5cd7..347f67e 100644
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream'
+ import { withRedactedSecrets, type ResolvedConfig, type Snapshot } from '@extantape/parity-core'
+ import { buildTheme } from '@extantape/parity-ui'
+ import { renderPage } from './page.js'
+-import { isTrusted } from './trust.js'
++import { compileTrustedNetworks, isLoopback } from './trust.js'
+ 
+ export { isTrusted } from './trust.js'
+ 
+@@ -22,7 +22,7 @@ export interface ServerOptions {
+ export type ParityServer = Omit<Server, 'listen'> & { listen(onListening?: () => void): ParityServer }
+ 
+ const SECURITY_HEADERS = {
+-  'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
++  'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+   'X-Content-Type-Options': 'nosniff',
+   'Referrer-Policy': 'no-referrer',
+   'Cache-Control': 'no-store',
+@@ -60,18 +60,26 @@ export function createServer({
+   config, snapshotSource, host = '127.0.0.1', port = 3000,
+   trustedNetworks = [], allowedHosts, publicOrigin,
+ }: ServerOptions): ParityServer {
+-  if (host !== '127.0.0.1') {
+-    if (config.networkHosting !== true) throw new Error('Enable network hosting in the config to bind outside 127.0.0.1')
+-    if (!allowedHosts?.length) throw new Error('Set allowedHosts before binding outside 127.0.0.1')
++  const networkBinding = !isLoopback(host)
++  if (networkBinding && config.networkHosting !== true) {
++    throw new Error('Enable network hosting in the config to bind outside loopback')
+   }
+ 
+-  const explicitHosts = allowedHosts && new Set(allowedHosts.map((name) => name.toLowerCase()))
+-  const externalOrigin = publicOrigin === undefined ? undefined : new URL(publicOrigin)
+-  if (externalOrigin && (externalOrigin.protocol !== 'https:' || externalOrigin.origin !== publicOrigin)) {
++  const externalOrigin = publicOrigin && URL.canParse(publicOrigin) ? new URL(publicOrigin) : undefined
++  const validOrigin = externalOrigin?.protocol === 'https:' && externalOrigin.origin === publicOrigin
++  if (networkBinding && !validOrigin) {
++    throw new Error('Network hosting requires a reverse proxy with sign-in through an identity provider and an HTTPS publicOrigin (see docs/design.md)')
++  }
++  if (publicOrigin !== undefined && !validOrigin) {
+     throw new Error('publicOrigin must be an HTTPS origin with no path')
+   }
++  if (networkBinding && !allowedHosts?.length) throw new Error('Set allowedHosts before binding outside loopback')
+ 
++  const explicitHosts = allowedHosts && new Set(allowedHosts.map((name) => name.toLowerCase()))
++  const isTrustedAddress = compileTrustedNetworks(trustedNetworks)
++  const bindAuthority = host.includes(':') ? '[' + host.toLowerCase() + ']' : host.toLowerCase()
+   const theme = buildTheme(config.branding.colors?.primary)
++  let rendered: { snapshot: Snapshot; html: string } | undefined
+   const server = createHttpServer({ maxHeaderSize: 16 * 1024, requireHostHeader: false })
+   server.maxHeadersCount = 2000
+ 
+@@ -81,13 +89,13 @@ export function createServer({
+     if (!authority) return undefined
+     const address = server.address()
+     const actualPort = address && typeof address === 'object' ? address.port : port
+-    const hosts = explicitHosts ?? ['127.0.0.1:' + actualPort, 'localhost:' + actualPort]
++    const hosts = explicitHosts ?? [bindAuthority + ':' + actualPort, '127.0.0.1:' + actualPort, 'localhost:' + actualPort]
+     if (Array.isArray(hosts) ? hosts.includes(authority) : hosts.has(authority)) return authority
+     return undefined
+   }
+ 
+   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+-    const session = isTrusted(req.socket.remoteAddress, trustedNetworks) ? 'trusted' : 'remote'
++    const session = isTrustedAddress(req.socket.remoteAddress) ? 'trusted' : 'remote'
+     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+     // Both trusted and remote sessions use the read-only mode in this slice.
+     res.setHeader('X-Parity-Mode', SESSION_MODES[session])
+@@ -109,7 +117,10 @@ export function createServer({
+     }
+ 
+     const snapshot = await withRedactedSecrets(snapshotSource)
+-    if (path === '/') return send(res, 200, renderPage(snapshot, config.branding, theme), 'text/html; charset=utf-8')
++    if (path === '/') {
++      if (rendered?.snapshot !== snapshot) rendered = { snapshot, html: renderPage(snapshot, config.branding, theme) }
++      return send(res, 200, rendered.html, 'text/html; charset=utf-8')
++    }
+     send(res, 200, JSON.stringify(snapshot), 'application/json')
+   }
+ 
+diff --git a/apps/server/src/trust.ts b/apps/server/src/trust.ts
+index a6cb755..eb99dd2 100644
+--- a/apps/server/src/trust.ts
++++ b/apps/server/src/trust.ts
+@@ -5,23 +5,41 @@ const family = (version: number) => version === 4 ? 'ipv4' : 'ipv6'
+ const mapped = new BlockList()
+ mapped.addSubnet('::ffff:0:0', 96, 'ipv6')
+ 
+-export function isTrusted(remoteAddress: string | undefined, networks: readonly string[]): boolean {
+-  if (!remoteAddress) return false
+-  const version = isIP(remoteAddress)
+-  if (!version) return false
++const loopback = new BlockList()
++loopback.addSubnet('127.0.0.0', 8, 'ipv4')
++loopback.addAddress('::1', 'ipv6')
++
++export function isLoopback(host: string): boolean {
++  const version = isIP(host)
++  return host.toLowerCase() === 'localhost' || (version !== 0 && loopback.check(host, family(version)))
++}
+ 
++export function compileTrustedNetworks(networks: readonly string[]): (remoteAddress: string | undefined) => boolean {
+   // BlockList checks IPv4-mapped IPv6 addresses against IPv4 subnets as well.
+   const blocks = new BlockList()
++  const ipv4Blocks = new BlockList()
+   for (const network of networks) {
+     const match = /^([^/]+)\/(\d{1,3})$/.exec(network)
+-    if (!match) continue
+-    const address = match[1]!
+-    const bits = Number(match[2])
++    const address = match?.[1] ?? ''
++    const bits = Number(match?.[2])
+     const subnetVersion = isIP(address)
+-    if (!subnetVersion || bits > (subnetVersion === 4 ? 32 : 128)) continue
+-    // IPv4 addresses can match a mapped subnet, but not a native IPv6 subnet.
+-    if (version === 4 && subnetVersion === 6 && (bits < 96 || !mapped.check(address, 'ipv6'))) continue
++    if (!subnetVersion || bits < 1 || bits > (subnetVersion === 4 ? 32 : 128)) {
++      throw new Error(`Invalid trusted network "${network}": expected a CIDR with a nonzero prefix within the address family's range`)
++    }
+     blocks.addSubnet(address, bits, family(subnetVersion))
++    // IPv4 addresses can match a mapped subnet, but not a native IPv6 subnet.
++    if (subnetVersion === 4 || (bits >= 96 && mapped.check(address, 'ipv6'))) {
++      ipv4Blocks.addSubnet(address, bits, family(subnetVersion))
++    }
+   }
+-  return blocks.check(remoteAddress, family(version))
++  return (remoteAddress) => {
++    if (!remoteAddress) return false
++    const version = isIP(remoteAddress)
++    if (version === 4) return ipv4Blocks.check(remoteAddress, 'ipv4')
++    return version === 6 && blocks.check(remoteAddress, 'ipv6')
++  }
++}
++
++export function isTrusted(remoteAddress: string | undefined, networks: readonly string[]): boolean {
++  return compileTrustedNetworks(networks)(remoteAddress)
+ }
+diff --git a/apps/server/test/server.test.ts b/apps/server/test/server.test.ts
+index c4c96ce..413b915 100644
+--- a/apps/server/test/server.test.ts
++++ b/apps/server/test/server.test.ts
+@@ -1,11 +1,15 @@
+ import { once } from 'node:events'
+-import { Server } from 'node:http'
++import { METHODS, Server } from 'node:http'
+ import { Duplex } from 'node:stream'
+ import { expect, it, vi } from 'vitest'
+-import { buildSnapshot, loadConfig, loadTenants, readSite, resolveSecret } from '@extantape/parity-core'
++import { buildSnapshot, loadConfig, loadTenants, readSite, resolveSecret, withRedactedSecrets } from '@extantape/parity-core'
++import { check, defineProvider } from '@extantape/parity-provider-kit'
+ import { buildTheme, themeCss } from '@extantape/parity-ui'
+ import { fixtureConfig, fixtureDir, fixtureNow } from '../../../fixtures/index.js'
+ import { createServer, isTrusted, type ServerOptions } from '../src/index.js'
++import { renderPage } from '../src/page.js'
++
++vi.mock('../src/page.js', { spy: true })
+ 
+ const config = await loadConfig({
+   ...fixtureConfig(),
+@@ -19,7 +23,7 @@ const port = 3000
+ const origin = 'http://localhost:' + port
+ 
+ // Send raw HTTP through Node's parser without binding a TCP socket.
+-async function exchange(server: ReturnType<typeof createServer>, input: string) {
++async function exchange(server: ReturnType<typeof createServer>, input: string, remoteAddress = '127.0.0.1') {
+   let wire = ''
+   const socket = new Duplex({
+     read() {},
+@@ -28,7 +32,7 @@ async function exchange(server: ReturnType<typeof createServer>, input: string)
+       done()
+     },
+   })
+-  Object.defineProperty(socket, 'remoteAddress', { value: '127.0.0.1' })
++  Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress })
+   const finished = once(socket, 'finish')
+   server.emit('connection', socket)
+   socket.push(input)
+@@ -58,7 +62,7 @@ function start(options: Partial<ServerOptions> = {}) {
+ }
+ 
+ const security = {
+-  'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
++  'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+   'x-content-type-options': 'nosniff',
+   'referrer-policy': 'no-referrer',
+   'cache-control': 'no-store',
+@@ -113,12 +117,16 @@ it('rejects unknown routes and methods, including HEAD and preflight', async ()
+   }
+ })
+ 
+-it('requires network hosting and an explicit allowlist for a non-default binding', async () => {
++it('requires network hosting, an HTTPS public origin and an explicit allowlist outside loopback', async () => {
+   const options = { config, snapshotSource: () => snapshot, host: '0.0.0.0' }
+   expect(() => createServer({ ...options, allowedHosts: ['example.test'] })).toThrow(/network hosting/i)
+   const enabled = await loadConfig({ ...fixtureConfig(), networkHosting: true })
+-  expect(() => createServer({ ...options, config: enabled, allowedHosts: [] })).toThrow(/allowedHosts/)
+-  expect(createServer({ ...options, config: enabled, allowedHosts: ['example.test'] }).listening).toBe(false)
++  expect(() => createServer({ ...options, config: enabled, allowedHosts: [], publicOrigin: 'https://example.test' })).toThrow(/allowedHosts/)
++  const network = { ...options, config: enabled, allowedHosts: ['example.test'] }
++  expect(() => createServer({ ...options, config: enabled })).toThrow(/identity provider.*HTTPS/)
++  expect(() => createServer(network)).toThrow(/identity provider.*HTTPS/)
++  expect(() => createServer({ ...network, publicOrigin: 'http://example.test' })).toThrow(/identity provider.*HTTPS/)
++  expect(createServer({ ...network, publicOrigin: 'https://example.test' }).listening).toBe(false)
+   await expect(loadConfig({ ...fixtureConfig(), networkHosting: 'true' })).rejects.toThrow(/networkHosting/)
+ })
+ 
+@@ -206,11 +214,117 @@ it.each([
+   ['0:0:0:0:0:ffff:c000:207', ['192.0.2.0/24'], true],
+   ['192.0.2.7', ['::ffff:192.0.2.0/120'], true],
+   ['::ffff:192.0.3.7', ['192.0.2.0/24'], false],
+-  ['127.0.0.1', ['::/0'], false],
+   ['127.0.0.1', [], false],
+-  [undefined, ['0.0.0.0/0'], false],
+-  ['invalid', ['::/0'], false],
+-  ['127.0.0.1', ['127.0.0.0/99', '127.0.0.0/', 'bad'], false],
++  [undefined, ['127.0.0.0/8'], false],
++  ['invalid', ['::1/128'], false],
+ ] as const)('%s against %j => %s', (address, networks, trusted) => {
+   expect(isTrusted(address, networks)).toBe(trusted)
+ })
++
++it.each(['::1', '127.0.0.2', 'localhost'])('allows loopback binding to %s without network hosting', (host) => {
++  expect(start({ host }).server.listening).toBe(false)
++})
++
++it.each(['127.0.0.0/33', '2001:db8::/129', 'invalid/24', '127.0.0.0/', 'bad', '0.0.0.0/0', '::/0'])(
++  'rejects invalid trusted network %s at startup',
++  (network) => expect(() => start({ trustedNetworks: ['127.0.0.0/8', network] })).toThrow(/trusted network/i),
++)
++
++it('keeps remote sessions read-only and rejects non-GET methods before routing', async () => {
++  const snapshotSource = vi.fn(() => snapshot)
++  const { server } = start({
++    config: { ...config, networkHosting: true }, host: '0.0.0.0', publicOrigin: 'https://parity.example',
++    allowedHosts: ['parity.example'], trustedNetworks: ['127.0.0.0/8'], snapshotSource,
++  })
++  const request = (method: string, path: string) => exchange(server,
++    method + ' ' + path + ' HTTP/1.1\r\nHost: parity.example\r\nConnection: close\r\n\r\n', '192.0.2.7')
++  const get = await request('GET', '/api/snapshot')
++  expect(get.status).toBe(200)
++  expect(get.headers.get('x-parity-mode')).toBe('read-only')
++  snapshotSource.mockClear()
++  for (const method of METHODS.filter((method) => method !== 'GET')) {
++    const paths = method === 'CONNECT' ? ['parity.example:443'] : ['/', '/api/snapshot', '/healthz', '/missing']
++    for (const path of paths) {
++      const response = await request(method, path)
++      expect(response.status, method + ' ' + path).toBe(405)
++      expect(response.headers.get('allow')).toBe('GET')
++      expect(response.headers.get('x-parity-mode')).toBe('read-only')
++    }
++  }
++  expect(snapshotSource).not.toHaveBeenCalled()
++})
++
++function providerSnapshot(secret: string, quote = secret) {
++  const host = defineProvider({
++    name: 'secret-fixture',
++    kind: 'host',
++    settings: { parse: () => ({}) },
++    can: {
++      status: async (ctx) => check('Version reported ' + await ctx.secrets.resolve('env:FIXTURE_TOKEN'), { version: '1.2.3' }, fixtureNow),
++      lastDeploy: async () => check('Deploy reported ' + quote, { at: fixtureNow.toISOString(), state: 'ready' }, fixtureNow),
++    },
++  }).load({}, { env: { FIXTURE_TOKEN: secret } })
++  const original = config.sites[0]!
++  const site = { ...original, environments: original.environments.map((env) => ({ ...env, host })) }
++  const testConfig = { ...config, sites: [site] }
++  return async () => buildSnapshot(testConfig, { [site.name]: await readSite(site, [], fixtureNow) }, fixtureNow)
++}
++
++const fakeUrl = 'https://private-fixture.test:8443/path'
++const fakeToken = 'fixture+$token'
++it.each([
++  ['plain text', fakeToken, fakeToken],
++  ['URL-encoded', fakeToken, encodeURIComponent(fakeToken)],
++  ['base64', fakeToken, Buffer.from(fakeToken).toString('base64')],
++  ['URL host', fakeUrl, new URL(fakeUrl).host],
++])('scrubs %s across provider readings in JSON and HTML', async (_form, secret, quote) => {
++  const { get } = start({ snapshotSource: providerSnapshot(secret, quote) })
++  for (const path of ['/api/snapshot', '/']) {
++    const response = await get(path)
++    expect(response.status).toBe(200)
++    const body = await response.text()
++    expect(body).toContain('Version reported [secret]')
++    expect(body).toContain('Deploy reported [secret]')
++    expect(body).not.toContain(secret)
++    expect(body).not.toContain(quote)
++  }
++})
++
++it('refuses a reading that resolved a short secret without altering other text', async () => {
++  const { get } = start({ snapshotSource: providerSnapshot('epo', 'ordinary text') })
++  const response = await get('/api/snapshot')
++  const env = (await response.json()).sites[0].environments[0]
++  expect(env.version.state).toBe('unknown')
++  expect(env.version.value).toBeUndefined()
++  expect(env.version.reason).toMatch(/^[^\r\n]*secret[^\r\n]*too short[^\r\n]*$/i)
++  expect(env.lastDeploy.reason).toBe('Deploy reported ordinary text')
++})
++
++it('keeps overlapping refreshes in separate redaction scopes', async () => {
++  const alpha = 'fixture-alpha-token'
++  const beta = 'fixture-beta-token'
++  const quotes = alpha + ' and ' + beta
++  const [first, second] = await Promise.all([
++    withRedactedSecrets(providerSnapshot(alpha, quotes)),
++    withRedactedSecrets(providerSnapshot(beta, quotes)),
++  ])
++  expect(first.sites[0]?.environments[0]?.lastDeploy.reason).toBe('Deploy reported [secret] and ' + beta)
++  expect(second.sites[0]?.environments[0]?.lastDeploy.reason).toBe('Deploy reported ' + alpha + ' and [secret]')
++})
++
++it('renders once per snapshot object', async () => {
++  const render = vi.mocked(renderPage)
++  render.mockClear()
++  let latest = snapshot
++  const { get } = start({ snapshotSource: () => latest })
++  const first = await get('/')
++  const second = await get('/')
++  expect(first.status).toBe(200)
++  expect(second.status).toBe(200)
++  expect(await second.text()).toBe(await first.text())
++  expect(render).toHaveBeenCalledTimes(1)
++  latest = { ...snapshot }
++  expect((await get('/')).status).toBe(200)
++  expect(render).toHaveBeenCalledTimes(2)
++  expect(render.mock.calls[1]?.[0]).toBe(latest)
++})
+diff --git a/packages/core/src/secrets.ts b/packages/core/src/secrets.ts
+index 46384e6..c532b1d 100644
+--- a/packages/core/src/secrets.ts
++++ b/packages/core/src/secrets.ts
+@@ -1,24 +1,24 @@
+-import { AsyncLocalStorage } from 'node:async_hooks'
+-import { createSecretAccess, isSecretRef, redact, redactDeep, type SecretSources } from '@extantape/parity-provider-kit'
+-
+-const activeSecrets = new AsyncLocalStorage<Set<string>>()
++import { createSecretAccess, isSecretRef, redact, redactDeep, secretRedactionValues, withSecretResolveListener, type SecretSources } from '@extantape/parity-provider-kit'
+ 
+ // Scope the secret values to one read so data can be scrubbed before it is published.
+ export async function withRedactedSecrets<T>(read: () => T | Promise<T>): Promise<T> {
+   const seen = new Set<string>()
++  let collecting = true
+   try {
+-    const value = await activeSecrets.run(seen, read)
+-    return seen.size === 0 ? value : redactDeep(value, seen) as T
++    const value = await withSecretResolveListener((secret) => {
++      if (collecting) seen.add(secret)
++    }, read)
++    const values = secretRedactionValues(seen)
++    return values.size === 0 ? value : redactDeep(value, values) as T
+   } finally {
++    collecting = false
+     seen.clear()
+   }
+ }
+ 
+ // Fetches one secret at the moment it is needed. Callers must not store the result.
+-export async function resolveSecret(ref: string, sources?: SecretSources): Promise<string> {
+-  const value = await createSecretAccess(sources).resolve(ref)
+-  activeSecrets.getStore()?.add(value)
+-  return value
++export function resolveSecret(ref: string, sources?: SecretSources): Promise<string> {
++  return createSecretAccess(sources).resolve(ref)
+ }
+ 
+ // Every secret reference found in a value, so output can be scrubbed of them.
+diff --git a/packages/provider-digitalocean/test/digitalocean.test.ts b/packages/provider-digitalocean/test/digitalocean.test.ts
+index f1a922c..12fc5b4 100644
+--- a/packages/provider-digitalocean/test/digitalocean.test.ts
++++ b/packages/provider-digitalocean/test/digitalocean.test.ts
+@@ -107,7 +107,8 @@ describe('digitalocean provider', () => {
+     const rec = recordedFetch(routes())
+     const p = load(rec, { DEV_DO_TOKEN })
+     const reason = 'The app id or token is too short to report safely.'
+-    expect(await p.read('status')).toMatchObject({ state: 'unknown', reason })
++    const readReason = DEV_DO_TOKEN === '29' ? 'a resolved secret is too short to redact safely' : reason
++    expect(await p.read('status')).toMatchObject({ state: 'unknown', reason: readReason })
+     await expect(p.plan('deploy')).rejects.toThrow(reason)
+     const plan = await load(recordedFetch(routes())).plan('deploy')
+     expect((await p.apply('deploy', plan, { dryRun: false })).result).toMatchObject({ state: 'failed', reason })
+diff --git a/packages/provider-kit/src/define.ts b/packages/provider-kit/src/define.ts
+index 82f49b3..224c41f 100644
+--- a/packages/provider-kit/src/define.ts
++++ b/packages/provider-kit/src/define.ts
+@@ -1,6 +1,6 @@
+ import { ProviderCallError, ProviderDefinitionError, ProviderSettingsError } from './errors.js'
+ import { failed, isPlan, isReading, unknown } from './reading.js'
+-import { createSecretAccess, redact, redactDeep, type TrackedSecrets } from './secrets.js'
++import { createSecretAccess, MIN_REDACTABLE_SECRET_LENGTH, redact, redactDeep, secretRedactionValues, type TrackedSecrets } from './secrets.js'
+ import {
+   PROVIDER_KINDS,
+   type ApplyResult,
+@@ -80,14 +80,19 @@ function load<S>(provider: Provider<S>, rawSettings: unknown, sources?: SecretSo
+ 
+     async read(capability, input): Promise<Reading> {
+       const { ctx, secrets } = createCallContext(settings, sources)
++      const shortSecret = () => [...secrets.seen].some((value) => value.length < MIN_REDACTABLE_SECRET_LENGTH)
++      const refuse = () => unknown('a resolved secret is too short to redact safely')
+       try {
+         const c = get(capability)
+         if (!isReadCapability<S>(c)) return unknown(`"${capability}" is a write; ask for its plan first`)
+-        const result = redactDeep(await c(ctx, input), secrets.seen)
++        const answer = await c(ctx, input)
++        if (shortSecret()) return refuse()
++        const result = redactDeep(answer, secretRedactionValues(secrets.seen))
+         if (!isReading(result)) return unknown(`${provider.name} gave an answer for "${capability}" that is not a valid reading`)
+         return result
+       } catch (e) {
+-        return unknown(redact(describeError(e), secrets.seen))
++        if (shortSecret()) return refuse()
++        return unknown(redact(describeError(e), secretRedactionValues(secrets.seen)))
+       }
+     },
+ 
+diff --git a/packages/provider-kit/src/index.ts b/packages/provider-kit/src/index.ts
+index 40422f9..7bd371b 100644
+--- a/packages/provider-kit/src/index.ts
++++ b/packages/provider-kit/src/index.ts
+@@ -1,5 +1,5 @@
+ export { defineProvider, createCallContext, isWriteCapability } from './define.js'
+ export { ProviderCallError, ProviderDefinitionError, ProviderSettingsError, SecretError } from './errors.js'
+ export { check, failed, isPlan, isReading, ok, planProblems, readingProblems, unknown } from './reading.js'
+-export { createSecretAccess, isSecretRef, parseSecretRef, redact, redactDeep } from './secrets.js'
++export { createSecretAccess, isSecretRef, parseSecretRef, redact, redactDeep, secretRedactionValues, withSecretResolveListener } from './secrets.js'
+ export * from './types.js'
+diff --git a/packages/provider-kit/src/secrets.ts b/packages/provider-kit/src/secrets.ts
+index 20f81f1..2d0a129 100644
+--- a/packages/provider-kit/src/secrets.ts
++++ b/packages/provider-kit/src/secrets.ts
+@@ -1,7 +1,14 @@
++import { AsyncLocalStorage } from 'node:async_hooks'
+ import { SecretError } from './errors.js'
+ import type { SecretAccess, SecretRef, SecretSources } from './types.js'
+ 
+ const REF = /^(env|keychain):([A-Za-z_][A-Za-z0-9_.-]*)$/
++const resolveListener = new AsyncLocalStorage<(value: string) => void>()
++export const MIN_REDACTABLE_SECRET_LENGTH = 4
++
++export function withSecretResolveListener<T>(listener: (value: string) => void, run: () => T): T {
++  return resolveListener.run(listener, run)
++}
+ 
+ export const isSecretRef = (value: unknown): value is SecretRef => typeof value === 'string' && REF.test(value)
+ 
+@@ -27,11 +34,34 @@ export function createSecretAccess(sources: SecretSources = {}): TrackedSecrets
+       const value = source === 'env' ? (sources.env ?? process.env)[name] : await sources.keychain?.(name)
+       if (value === undefined || value === '') throw new SecretError(`Secret ${source}:${name} is not available`)
+       seen.add(value)
++      resolveListener.getStore()?.(value)
+       return value
+     },
+   }
+ }
+ 
++export function secretRedactionValues(secrets: Iterable<string>): Set<string> {
++  const values = new Set<string>()
++  for (const secret of secrets) {
++    if (secret.length < MIN_REDACTABLE_SECRET_LENGTH) continue
++    values.add(secret)
++    if (secret.length < 8) continue
++    try {
++      values.add(encodeURIComponent(secret))
++    } catch (error) {
++      // A string with an unpaired surrogate has no URI encoding.
++      if (!(error instanceof URIError)) throw error
++    }
++    values.add(Buffer.from(secret).toString('base64'))
++    if (URL.canParse(secret)) {
++      const url = new URL(secret)
++      if (url.host) values.add(url.host)
++      if (url.hostname) values.add(url.hostname)
++    }
++  }
++  return values
++}
++
+ // Replaces each secret value found in the text. Longest first, so a secret that contains another goes whole.
+ export function redact(text: string, values: Iterable<string>): string {
+   let out = text

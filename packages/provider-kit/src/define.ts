@@ -1,6 +1,6 @@
 import { ProviderCallError, ProviderDefinitionError, ProviderSettingsError } from './errors.js'
 import { failed, isPlan, isReading, unknown } from './reading.js'
-import { createSecretAccess, redact, redactDeep, type TrackedSecrets } from './secrets.js'
+import { createSecretAccess, MIN_REDACTABLE_SECRET_LENGTH, redact, redactDeep, secretRedactionValues, type TrackedSecrets } from './secrets.js'
 import {
   PROVIDER_KINDS,
   type ApplyResult,
@@ -80,14 +80,19 @@ function load<S>(provider: Provider<S>, rawSettings: unknown, sources?: SecretSo
 
     async read(capability, input): Promise<Reading> {
       const { ctx, secrets } = createCallContext(settings, sources)
+      const shortSecret = () => [...secrets.seen].some((value) => value.length < MIN_REDACTABLE_SECRET_LENGTH)
+      const refuse = () => unknown('a resolved secret is too short to redact safely')
       try {
         const c = get(capability)
         if (!isReadCapability<S>(c)) return unknown(`"${capability}" is a write; ask for its plan first`)
-        const result = redactDeep(await c(ctx, input), secrets.seen)
+        const answer = await c(ctx, input)
+        if (shortSecret()) return refuse()
+        const result = redactDeep(answer, secretRedactionValues(secrets.seen))
         if (!isReading(result)) return unknown(`${provider.name} gave an answer for "${capability}" that is not a valid reading`)
         return result
       } catch (e) {
-        return unknown(redact(describeError(e), secrets.seen))
+        if (shortSecret()) return refuse()
+        return unknown(redact(describeError(e), secretRedactionValues(secrets.seen)))
       }
     },
 

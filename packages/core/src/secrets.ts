@@ -1,7 +1,23 @@
-import { createSecretAccess, isSecretRef, redact, type SecretSources } from '@extantape/parity-provider-kit'
+import { createSecretAccess, isSecretRef, redact, redactDeep, secretRedactionValues, withSecretResolveListener, type SecretSources } from '@extantape/parity-provider-kit'
 
-// Fetches one secret at the moment it is needed. Nothing is kept, so callers must not store the result.
-export async function resolveSecret(ref: string, sources?: SecretSources): Promise<string> {
+// Scope the secret values to one read so data can be scrubbed before it is published.
+export async function withRedactedSecrets<T>(read: () => T | Promise<T>): Promise<T> {
+  const seen = new Set<string>()
+  let collecting = true
+  try {
+    const value = await withSecretResolveListener((secret) => {
+      if (collecting) seen.add(secret)
+    }, read)
+    const values = secretRedactionValues(seen)
+    return values.size === 0 ? value : redactDeep(value, values) as T
+  } finally {
+    collecting = false
+    seen.clear()
+  }
+}
+
+// Fetches one secret at the moment it is needed. Callers must not store the result.
+export function resolveSecret(ref: string, sources?: SecretSources): Promise<string> {
   return createSecretAccess(sources).resolve(ref)
 }
 

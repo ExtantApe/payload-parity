@@ -31,6 +31,8 @@ export interface OverviewProps {
   onListWaiting?: (request: WaitingRequest) => void
   // Turn off when the host page already carries `styleText()`.
   inlineStyles?: boolean
+  // Render controls that work in a server-rendered page without JavaScript.
+  staticPage?: boolean
 }
 
 const VERSION_ROWS_SHOWN = 8
@@ -40,6 +42,7 @@ interface Ctx {
   now: Date
   staleAfterMs: number
   timeZone: string | undefined
+  staticPage: boolean
 }
 
 const shown = (r: Reading, c: Ctx, domain: ChipState = 'ok'): ChipState => worst(effectiveState(r, c.now, c.staleAfterMs), domain)
@@ -110,9 +113,11 @@ function Waiting({ env, next, siteName, c, onList }: { env: EnvironmentView; nex
           <span>
             {n} {n === 1 ? 'change' : 'changes'} waiting for next environment{next ? ` (${next})` : ''}
           </span>
-          <button type="button" className="quiet" onClick={() => onList?.({ site: siteName, environment: env.name, count: n })}>
-            List changes<span className="sr-only"> waiting in {env.name}</span>
-          </button>
+          {!c.staticPage ? (
+            <button type="button" className="quiet" onClick={() => onList?.({ site: siteName, environment: env.name, count: n })}>
+              List changes<span className="sr-only"> waiting in {env.name}</span>
+            </button>
+          ) : null}
         </>
       ) : null}
     </Row>
@@ -213,7 +218,7 @@ interface VersionLine {
   commit: string
 }
 
-function Versions({ site }: { site: SiteSnapshot }) {
+function Versions({ site, staticPage }: { site: SiteSnapshot; staticPage: boolean }) {
   const id = useId()
   const [all, setAll] = useState(false)
   const known = new Set(site.versions.map((v) => v.version))
@@ -221,7 +226,7 @@ function Versions({ site }: { site: SiteSnapshot }) {
   // Earlier releases named by the plan have no commit on record.
   for (const h of site.releasePlan.value?.history ?? []) if (!known.has(h)) rows.push({ key: `past-${h}`, version: h, where: 'earlier release', commit: '' })
   rows.sort((a, b) => compareVersionsDesc(a.version, b.version))
-  const visible = all ? rows : rows.slice(0, VERSION_ROWS_SHOWN)
+  const visible = all || staticPage ? rows : rows.slice(0, VERSION_ROWS_SHOWN)
   const hidden = rows.length - visible.length
   return (
     <section className="card" aria-labelledby={id}>
@@ -256,9 +261,9 @@ function Versions({ site }: { site: SiteSnapshot }) {
   )
 }
 
-export function Overview({ snapshot, site: siteName, now, timeZone, theme, mode = 'system', onRefresh, onListWaiting, inlineStyles = true }: OverviewProps) {
+export function Overview({ snapshot, site: siteName, now, timeZone, theme, mode = 'system', onRefresh, onListWaiting, inlineStyles = true, staticPage = false }: OverviewProps) {
   const site = snapshot.sites.find((s) => s.name === siteName) ?? snapshot.sites[0]
-  const c: Ctx = { now: now ?? new Date(snapshot.generatedAt), staleAfterMs: snapshot.staleAfterMs, timeZone }
+  const c: Ctx = { now: now ?? new Date(snapshot.generatedAt), staleAfterMs: snapshot.staleAfterMs, timeZone, staticPage }
   const t = theme ?? buildTheme()
   if (!site)
     return (
@@ -279,7 +284,7 @@ export function Overview({ snapshot, site: siteName, now, timeZone, theme, mode 
       </div>
       <div className="group lower">
         <Plan plan={site.releasePlan} c={c} />
-        <Versions site={site} />
+        <Versions site={site} staticPage={staticPage} />
       </div>
       <footer aria-label="Read time">
         <span>
@@ -288,9 +293,11 @@ export function Overview({ snapshot, site: siteName, now, timeZone, theme, mode 
             {clock(snapshot.generatedAt, timeZone)}
           </time>
         </span>
-        <button type="button" onClick={() => onRefresh?.()}>
-          Refresh
-        </button>
+        {staticPage ? (
+          <form action="/" method="get"><button type="submit">Refresh</button></form>
+        ) : (
+          <button type="button" onClick={() => onRefresh?.()}>Refresh</button>
+        )}
       </footer>
     </main>
   )

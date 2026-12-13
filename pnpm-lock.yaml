@@ -27,6 +27,34 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)
 
+  apps/server:
+    dependencies:
+      '@extantape/parity-core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@extantape/parity-provider-kit':
+        specifier: workspace:*
+        version: link:../../packages/provider-kit
+      '@extantape/parity-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.3.0(@types/react@19.3.3)
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)
+
   packages/core:
     dependencies:
       '@extantape/parity-provider-kit':
