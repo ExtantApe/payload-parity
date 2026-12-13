@@ -1,0 +1,30 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsx": "react-jsx",
+    "paths": {
+      "@extantape/parity-provider-kit": [
+        "../../packages/provider-kit/src/index.ts"
+      ],
+      "@extantape/parity-core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@extantape/parity-ui": [
+        "../../packages/ui/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "test",
+    "vitest.config.ts",
+    "../../fixtures"
+  ]
+}

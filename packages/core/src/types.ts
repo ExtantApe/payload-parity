@@ -49,6 +49,7 @@ export interface SiteConfig {
 
 // What a person writes in parity.config.ts.
 export interface ParityConfig {
+  networkHosting?: boolean
   branding?: Branding
   release?: { mode: ReleaseMode }
   // For example 30s, 5m or 1h. Defaults to 5m.

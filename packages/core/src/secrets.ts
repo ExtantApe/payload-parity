@@ -1,8 +1,24 @@
-import { createSecretAccess, isSecretRef, redact, type SecretSources } from '@extantape/parity-provider-kit'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createSecretAccess, isSecretRef, redact, redactDeep, type SecretSources } from '@extantape/parity-provider-kit'
 
-// Fetches one secret at the moment it is needed. Nothing is kept, so callers must not store the result.
+const activeSecrets = new AsyncLocalStorage<Set<string>>()
+
+// Scope the secret values to one read so data can be scrubbed before it is published.
+export async function withRedactedSecrets<T>(read: () => T | Promise<T>): Promise<T> {
+  const seen = new Set<string>()
+  try {
+    const value = await activeSecrets.run(seen, read)
+    return seen.size === 0 ? value : redactDeep(value, seen) as T
+  } finally {
+    seen.clear()
+  }
+}
+
+// Fetches one secret at the moment it is needed. Callers must not store the result.
 export async function resolveSecret(ref: string, sources?: SecretSources): Promise<string> {
-  return createSecretAccess(sources).resolve(ref)
+  const value = await createSecretAccess(sources).resolve(ref)
+  activeSecrets.getStore()?.add(value)
+  return value
 }
 
 // Every secret reference found in a value, so output can be scrubbed of them.

@@ -35,6 +35,8 @@ export function validateConfig(input: unknown): ResolvedConfig {
     else staleAfter = input.staleAfter as string
   }
   checkMode(input.release, 'release', problems)
+  if (input.networkHosting !== undefined && typeof input.networkHosting !== 'boolean')
+    problems.push('networkHosting must be true or false')
 
   let branding = { name: 'Parity' } as ResolvedConfig['branding']
   if (input.branding !== undefined) {
