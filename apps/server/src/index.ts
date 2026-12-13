@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream'
 import { withRedactedSecrets, type ResolvedConfig, type Snapshot } from '@extantape/parity-core'
 import { buildTheme } from '@extantape/parity-ui'
 import { renderPage } from './page.js'
-import { isTrusted } from './trust.js'
+import { compileTrustedNetworks, isLoopback } from './trust.js'
 
 export { isTrusted } from './trust.js'
 
@@ -22,7 +22,7 @@ export interface ServerOptions {
 export type ParityServer = Omit<Server, 'listen'> & { listen(onListening?: () => void): ParityServer }
 
 const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+  'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
@@ -60,18 +60,26 @@ export function createServer({
   config, snapshotSource, host = '127.0.0.1', port = 3000,
   trustedNetworks = [], allowedHosts, publicOrigin,
 }: ServerOptions): ParityServer {
-  if (host !== '127.0.0.1') {
-    if (config.networkHosting !== true) throw new Error('Enable network hosting in the config to bind outside 127.0.0.1')
-    if (!allowedHosts?.length) throw new Error('Set allowedHosts before binding outside 127.0.0.1')
+  const networkBinding = !isLoopback(host)
+  if (networkBinding && config.networkHosting !== true) {
+    throw new Error('Enable network hosting in the config to bind outside loopback')
   }
 
-  const explicitHosts = allowedHosts && new Set(allowedHosts.map((name) => name.toLowerCase()))
-  const externalOrigin = publicOrigin === undefined ? undefined : new URL(publicOrigin)
-  if (externalOrigin && (externalOrigin.protocol !== 'https:' || externalOrigin.origin !== publicOrigin)) {
+  const externalOrigin = publicOrigin && URL.canParse(publicOrigin) ? new URL(publicOrigin) : undefined
+  const validOrigin = externalOrigin?.protocol === 'https:' && externalOrigin.origin === publicOrigin
+  if (networkBinding && !validOrigin) {
+    throw new Error('Network hosting requires a reverse proxy with sign-in through an identity provider and an HTTPS publicOrigin (see docs/design.md)')
+  }
+  if (publicOrigin !== undefined && !validOrigin) {
     throw new Error('publicOrigin must be an HTTPS origin with no path')
   }
+  if (networkBinding && !allowedHosts?.length) throw new Error('Set allowedHosts before binding outside loopback')
 
+  const explicitHosts = allowedHosts && new Set(allowedHosts.map((name) => name.toLowerCase()))
+  const isTrustedAddress = compileTrustedNetworks(trustedNetworks)
+  const bindAuthority = host.includes(':') ? '[' + host.toLowerCase() + ']' : host.toLowerCase()
   const theme = buildTheme(config.branding.colors?.primary)
+  let rendered: { snapshot: Snapshot; html: string } | undefined
   const server = createHttpServer({ maxHeaderSize: 16 * 1024, requireHostHeader: false })
   server.maxHeadersCount = 2000
 
@@ -81,13 +89,13 @@ export function createServer({
     if (!authority) return undefined
     const address = server.address()
     const actualPort = address && typeof address === 'object' ? address.port : port
-    const hosts = explicitHosts ?? ['127.0.0.1:' + actualPort, 'localhost:' + actualPort]
+    const hosts = explicitHosts ?? [bindAuthority + ':' + actualPort, '127.0.0.1:' + actualPort, 'localhost:' + actualPort]
     if (Array.isArray(hosts) ? hosts.includes(authority) : hosts.has(authority)) return authority
     return undefined
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const session = isTrusted(req.socket.remoteAddress, trustedNetworks) ? 'trusted' : 'remote'
+    const session = isTrustedAddress(req.socket.remoteAddress) ? 'trusted' : 'remote'
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
     // Both trusted and remote sessions use the read-only mode in this slice.
     res.setHeader('X-Parity-Mode', SESSION_MODES[session])
@@ -109,7 +117,10 @@ export function createServer({
     }
 
     const snapshot = await withRedactedSecrets(snapshotSource)
-    if (path === '/') return send(res, 200, renderPage(snapshot, config.branding, theme), 'text/html; charset=utf-8')
+    if (path === '/') {
+      if (rendered?.snapshot !== snapshot) rendered = { snapshot, html: renderPage(snapshot, config.branding, theme) }
+      return send(res, 200, rendered.html, 'text/html; charset=utf-8')
+    }
     send(res, 200, JSON.stringify(snapshot), 'application/json')
   }
 

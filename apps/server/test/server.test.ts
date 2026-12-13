@@ -1,11 +1,15 @@
 import { once } from 'node:events'
-import { Server } from 'node:http'
+import { METHODS, Server } from 'node:http'
 import { Duplex } from 'node:stream'
 import { expect, it, vi } from 'vitest'
-import { buildSnapshot, loadConfig, loadTenants, readSite, resolveSecret } from '@extantape/parity-core'
+import { buildSnapshot, loadConfig, loadTenants, readSite, resolveSecret, withRedactedSecrets } from '@extantape/parity-core'
+import { check, defineProvider } from '@extantape/parity-provider-kit'
 import { buildTheme, themeCss } from '@extantape/parity-ui'
 import { fixtureConfig, fixtureDir, fixtureNow } from '../../../fixtures/index.js'
 import { createServer, isTrusted, type ServerOptions } from '../src/index.js'
+import { renderPage } from '../src/page.js'
+
+vi.mock('../src/page.js', { spy: true })
 
 const config = await loadConfig({
   ...fixtureConfig(),
@@ -19,7 +23,7 @@ const port = 3000
 const origin = 'http://localhost:' + port
 
 // Send raw HTTP through Node's parser without binding a TCP socket.
-async function exchange(server: ReturnType<typeof createServer>, input: string) {
+async function exchange(server: ReturnType<typeof createServer>, input: string, remoteAddress = '127.0.0.1') {
   let wire = ''
   const socket = new Duplex({
     read() {},
@@ -28,7 +32,7 @@ async function exchange(server: ReturnType<typeof createServer>, input: string) 
       done()
     },
   })
-  Object.defineProperty(socket, 'remoteAddress', { value: '127.0.0.1' })
+  Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress })
   const finished = once(socket, 'finish')
   server.emit('connection', socket)
   socket.push(input)
@@ -58,7 +62,7 @@ function start(options: Partial<ServerOptions> = {}) {
 }
 
 const security = {
-  'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+  'content-security-policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
@@ -113,12 +117,16 @@ it('rejects unknown routes and methods, including HEAD and preflight', async () 
   }
 })
 
-it('requires network hosting and an explicit allowlist for a non-default binding', async () => {
+it('requires network hosting, an HTTPS public origin and an explicit allowlist outside loopback', async () => {
   const options = { config, snapshotSource: () => snapshot, host: '0.0.0.0' }
   expect(() => createServer({ ...options, allowedHosts: ['example.test'] })).toThrow(/network hosting/i)
   const enabled = await loadConfig({ ...fixtureConfig(), networkHosting: true })
-  expect(() => createServer({ ...options, config: enabled, allowedHosts: [] })).toThrow(/allowedHosts/)
-  expect(createServer({ ...options, config: enabled, allowedHosts: ['example.test'] }).listening).toBe(false)
+  expect(() => createServer({ ...options, config: enabled, allowedHosts: [], publicOrigin: 'https://example.test' })).toThrow(/allowedHosts/)
+  const network = { ...options, config: enabled, allowedHosts: ['example.test'] }
+  expect(() => createServer({ ...options, config: enabled })).toThrow(/identity provider.*HTTPS/)
+  expect(() => createServer(network)).toThrow(/identity provider.*HTTPS/)
+  expect(() => createServer({ ...network, publicOrigin: 'http://example.test' })).toThrow(/identity provider.*HTTPS/)
+  expect(createServer({ ...network, publicOrigin: 'https://example.test' }).listening).toBe(false)
   await expect(loadConfig({ ...fixtureConfig(), networkHosting: 'true' })).rejects.toThrow(/networkHosting/)
 })
 
@@ -206,11 +214,117 @@ it.each([
   ['0:0:0:0:0:ffff:c000:207', ['192.0.2.0/24'], true],
   ['192.0.2.7', ['::ffff:192.0.2.0/120'], true],
   ['::ffff:192.0.3.7', ['192.0.2.0/24'], false],
-  ['127.0.0.1', ['::/0'], false],
   ['127.0.0.1', [], false],
-  [undefined, ['0.0.0.0/0'], false],
-  ['invalid', ['::/0'], false],
-  ['127.0.0.1', ['127.0.0.0/99', '127.0.0.0/', 'bad'], false],
+  [undefined, ['127.0.0.0/8'], false],
+  ['invalid', ['::1/128'], false],
 ] as const)('%s against %j => %s', (address, networks, trusted) => {
   expect(isTrusted(address, networks)).toBe(trusted)
+})
+
+it.each(['::1', '127.0.0.2', 'localhost'])('allows loopback binding to %s without network hosting', (host) => {
+  expect(start({ host }).server.listening).toBe(false)
+})
+
+it.each(['127.0.0.0/33', '2001:db8::/129', 'invalid/24', '127.0.0.0/', 'bad', '0.0.0.0/0', '::/0'])(
+  'rejects invalid trusted network %s at startup',
+  (network) => expect(() => start({ trustedNetworks: ['127.0.0.0/8', network] })).toThrow(/trusted network/i),
+)
+
+it('keeps remote sessions read-only and rejects non-GET methods before routing', async () => {
+  const snapshotSource = vi.fn(() => snapshot)
+  const { server } = start({
+    config: { ...config, networkHosting: true }, host: '0.0.0.0', publicOrigin: 'https://parity.example',
+    allowedHosts: ['parity.example'], trustedNetworks: ['127.0.0.0/8'], snapshotSource,
+  })
+  const request = (method: string, path: string) => exchange(server,
+    method + ' ' + path + ' HTTP/1.1\r\nHost: parity.example\r\nConnection: close\r\n\r\n', '192.0.2.7')
+  const get = await request('GET', '/api/snapshot')
+  expect(get.status).toBe(200)
+  expect(get.headers.get('x-parity-mode')).toBe('read-only')
+  snapshotSource.mockClear()
+  for (const method of METHODS.filter((method) => method !== 'GET')) {
+    const paths = method === 'CONNECT' ? ['parity.example:443'] : ['/', '/api/snapshot', '/healthz', '/missing']
+    for (const path of paths) {
+      const response = await request(method, path)
+      expect(response.status, method + ' ' + path).toBe(405)
+      expect(response.headers.get('allow')).toBe('GET')
+      expect(response.headers.get('x-parity-mode')).toBe('read-only')
+    }
+  }
+  expect(snapshotSource).not.toHaveBeenCalled()
+})
+
+function providerSnapshot(secret: string, quote = secret) {
+  const host = defineProvider({
+    name: 'secret-fixture',
+    kind: 'host',
+    settings: { parse: () => ({}) },
+    can: {
+      status: async (ctx) => check('Version reported ' + await ctx.secrets.resolve('env:FIXTURE_TOKEN'), { version: '1.2.3' }, fixtureNow),
+      lastDeploy: async () => check('Deploy reported ' + quote, { at: fixtureNow.toISOString(), state: 'ready' }, fixtureNow),
+    },
+  }).load({}, { env: { FIXTURE_TOKEN: secret } })
+  const original = config.sites[0]!
+  const site = { ...original, environments: original.environments.map((env) => ({ ...env, host })) }
+  const testConfig = { ...config, sites: [site] }
+  return async () => buildSnapshot(testConfig, { [site.name]: await readSite(site, [], fixtureNow) }, fixtureNow)
+}
+
+const fakeUrl = 'https://private-fixture.test:8443/path'
+const fakeToken = 'fixture+$token'
+it.each([
+  ['plain text', fakeToken, fakeToken],
+  ['URL-encoded', fakeToken, encodeURIComponent(fakeToken)],
+  ['base64', fakeToken, Buffer.from(fakeToken).toString('base64')],
+  ['URL host', fakeUrl, new URL(fakeUrl).host],
+])('scrubs %s across provider readings in JSON and HTML', async (_form, secret, quote) => {
+  const { get } = start({ snapshotSource: providerSnapshot(secret, quote) })
+  for (const path of ['/api/snapshot', '/']) {
+    const response = await get(path)
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    expect(body).toContain('Version reported [secret]')
+    expect(body).toContain('Deploy reported [secret]')
+    expect(body).not.toContain(secret)
+    expect(body).not.toContain(quote)
+  }
+})
+
+it('refuses a reading that resolved a short secret without altering other text', async () => {
+  const { get } = start({ snapshotSource: providerSnapshot('epo', 'ordinary text') })
+  const response = await get('/api/snapshot')
+  const env = (await response.json()).sites[0].environments[0]
+  expect(env.version.state).toBe('unknown')
+  expect(env.version.value).toBeUndefined()
+  expect(env.version.reason).toMatch(/^[^\r\n]*secret[^\r\n]*too short[^\r\n]*$/i)
+  expect(env.lastDeploy.reason).toBe('Deploy reported ordinary text')
+})
+
+it('keeps overlapping refreshes in separate redaction scopes', async () => {
+  const alpha = 'fixture-alpha-token'
+  const beta = 'fixture-beta-token'
+  const quotes = alpha + ' and ' + beta
+  const [first, second] = await Promise.all([
+    withRedactedSecrets(providerSnapshot(alpha, quotes)),
+    withRedactedSecrets(providerSnapshot(beta, quotes)),
+  ])
+  expect(first.sites[0]?.environments[0]?.lastDeploy.reason).toBe('Deploy reported [secret] and ' + beta)
+  expect(second.sites[0]?.environments[0]?.lastDeploy.reason).toBe('Deploy reported ' + alpha + ' and [secret]')
+})
+
+it('renders once per snapshot object', async () => {
+  const render = vi.mocked(renderPage)
+  render.mockClear()
+  let latest = snapshot
+  const { get } = start({ snapshotSource: () => latest })
+  const first = await get('/')
+  const second = await get('/')
+  expect(first.status).toBe(200)
+  expect(second.status).toBe(200)
+  expect(await second.text()).toBe(await first.text())
+  expect(render).toHaveBeenCalledTimes(1)
+  latest = { ...snapshot }
+  expect((await get('/')).status).toBe(200)
+  expect(render).toHaveBeenCalledTimes(2)
+  expect(render.mock.calls[1]?.[0]).toBe(latest)
 })

@@ -1,7 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { SecretError } from './errors.js'
 import type { SecretAccess, SecretRef, SecretSources } from './types.js'
 
 const REF = /^(env|keychain):([A-Za-z_][A-Za-z0-9_.-]*)$/
+const resolveListener = new AsyncLocalStorage<(value: string) => void>()
+export const MIN_REDACTABLE_SECRET_LENGTH = 4
+
+export function withSecretResolveListener<T>(listener: (value: string) => void, run: () => T): T {
+  return resolveListener.run(listener, run)
+}
 
 export const isSecretRef = (value: unknown): value is SecretRef => typeof value === 'string' && REF.test(value)
 
@@ -27,9 +34,32 @@ export function createSecretAccess(sources: SecretSources = {}): TrackedSecrets 
       const value = source === 'env' ? (sources.env ?? process.env)[name] : await sources.keychain?.(name)
       if (value === undefined || value === '') throw new SecretError(`Secret ${source}:${name} is not available`)
       seen.add(value)
+      resolveListener.getStore()?.(value)
       return value
     },
   }
+}
+
+export function secretRedactionValues(secrets: Iterable<string>): Set<string> {
+  const values = new Set<string>()
+  for (const secret of secrets) {
+    if (secret.length < MIN_REDACTABLE_SECRET_LENGTH) continue
+    values.add(secret)
+    if (secret.length < 8) continue
+    try {
+      values.add(encodeURIComponent(secret))
+    } catch (error) {
+      // A string with an unpaired surrogate has no URI encoding.
+      if (!(error instanceof URIError)) throw error
+    }
+    values.add(Buffer.from(secret).toString('base64'))
+    if (URL.canParse(secret)) {
+      const url = new URL(secret)
+      if (url.host) values.add(url.host)
+      if (url.hostname) values.add(url.hostname)
+    }
+  }
+  return values
 }
 
 // Replaces each secret value found in the text. Longest first, so a secret that contains another goes whole.
