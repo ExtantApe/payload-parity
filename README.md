@@ -41,3 +41,11 @@ A provider package tests itself by calling `runProviderContract` from `@extantap
 ## License
 
 MIT. Copyright (c) 2026 EXTANT APE. Parity isn't made by or affiliated with Payload or Figma.
+
+### What this means for you
+
+A plain summary, not the license itself. The LICENSE file is what counts.
+
+- **Anyone, businesses included:** use it, change it, share it or sell it, in open or closed projects, free.
+- **The one rule:** keep the copyright notice and the LICENSE text with any copy you share.
+- **No warranty:** it comes as is.
