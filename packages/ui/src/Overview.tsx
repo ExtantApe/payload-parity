@@ -111,7 +111,7 @@ function Waiting({ env, next, siteName, c, onList }: { env: EnvironmentView; nex
       {has && n > 0 ? (
         <>
           <span>
-            {n} {n === 1 ? 'change' : 'changes'} waiting for next environment{next ? ` (${next})` : ''}
+            {n} {n === 1 ? 'change' : 'changes'} waiting{next ? ` for ${next}` : ''}
           </span>
           {!c.staticPage ? (
             <button type="button" className="quiet" onClick={() => onList?.({ site: siteName, environment: env.name, count: n })}>

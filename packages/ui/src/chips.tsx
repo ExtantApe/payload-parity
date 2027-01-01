@@ -40,5 +40,6 @@ export function reasonOf(r: Reading, shown: ChipState): string | null {
   if (shown === 'ok') return null
   if (r.reason) return r.reason
   if (shown === 'unknown') return 'No reason was given for this unknown reading'
-  return shown === 'check' ? 'This reading needs a look' : 'This reading failed'
+  // The Failed chip already says a reading failed, so no line repeats it.
+  return shown === 'check' ? 'This reading needs a look' : null
 }

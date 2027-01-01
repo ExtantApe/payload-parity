@@ -3,7 +3,7 @@ import { buildTheme, themeCss, type Theme } from './theme.js'
 // Layout in the spacing and type scale of Payload's admin: a 4 px grid, 13 to 24 px type, flat neutral surfaces.
 // No gradients anywhere. Three-column groups stack under 1100 px.
 const layout = `
-.parity{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:13px;line-height:1.5;color:var(--parity-text);background:var(--parity-bg);padding:24px;box-sizing:border-box;min-width:900px}
+.parity{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:13px;line-height:1.5;color:var(--parity-text);background:var(--parity-bg);padding:24px;box-sizing:border-box}
 .parity *,.parity *::before,.parity *::after{box-sizing:border-box}
 .parity h1{font-size:24px;line-height:1.25;margin:0 0 16px;font-weight:600;text-wrap:balance}
 .parity h2{font-size:16px;line-height:1.3;margin:0 0 8px;font-weight:600;text-wrap:balance}
