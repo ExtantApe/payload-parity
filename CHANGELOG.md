@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Overview fits a phone screen without scrolling sideways, the waiting line reads "3 changes waiting for test", and a failed reading with no reason no longer repeats that it failed.
 - Added a DigitalOcean App Platform host provider with deployment status, HTTPS health checks and plan-first redeploys.
 
 - Added a read-only MongoDB Atlas provider that reads one cluster's state, pause status and MongoDB version through the Atlas Admin API.

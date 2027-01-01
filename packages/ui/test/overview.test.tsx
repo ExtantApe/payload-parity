@@ -45,8 +45,8 @@ describe('the single-tenant fixture', () => {
     const snap = await fixtureSnapshot()
     render(<Overview snapshot={snap} timeZone="UTC" onListWaiting={onList} />)
     const dev = column('dev')
-    expect(within(dev).getByText('3 changes waiting for next environment (test)')).toBeTruthy()
-    expect(within(column('test')).getByText('1 change waiting for next environment (prod)')).toBeTruthy()
+    expect(within(dev).getByText('3 changes waiting for test')).toBeTruthy()
+    expect(within(column('test')).getByText('1 change waiting for prod')).toBeTruthy()
     await userEvent.click(within(dev).getByRole('button', { name: /List changes/ }))
     expect(onList).toHaveBeenCalledWith({ site: 'meadow-notes', environment: 'dev', count: 3 })
 
